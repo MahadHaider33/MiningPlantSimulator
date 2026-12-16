@@ -57,11 +57,23 @@ public abstract class EquipmentNode : MonoBehaviour
 
     protected float startupTimer;
     private Material beaconMatInstance;
+    private float baseBeaconLightIntensity = 2f;
+    private float beaconPulseTimer;
+
+    private static readonly int BaseColorPropId = Shader.PropertyToID("_BaseColor");
+    private static readonly int EmissionColorPropId = Shader.PropertyToID("_EmissionColor");
 
     protected virtual void Awake()
     {
         if (statusBeaconRenderer != null)
+        {
             beaconMatInstance = statusBeaconRenderer.material;
+            beaconMatInstance.EnableKeyword("_EMISSION");
+            beaconMatInstance.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeIndirectEmission;
+        }
+
+        if (statusBeaconLight != null)
+            baseBeaconLightIntensity = statusBeaconLight.intensity;
 
         if (machineAudio != null)
         {
@@ -89,6 +101,7 @@ public abstract class EquipmentNode : MonoBehaviour
 
         UpdateSimulation(dt);
         UpdateAudio(dt);
+        UpdateBeaconStrobe(dt);
     }
 
     public virtual void InitializeRunning()
@@ -208,23 +221,73 @@ public abstract class EquipmentNode : MonoBehaviour
 
     private void ApplyBeaconVisuals()
     {
-        Color c = State switch
+        beaconPulseTimer = 0f;
+        Color c = GetStateBeaconColor();
+        float emissionMultiplier = State switch
+        {
+            EquipmentState.Starting => 2.1f,
+            EquipmentState.Running  => 2.4f,
+            EquipmentState.Faulted  => 5.2f,
+            _                       => 0.25f
+        };
+
+        ApplyBeaconColorAndEmission(c, emissionMultiplier, State == EquipmentState.Stopped ? 0.35f : 1.0f);
+    }
+
+    private void UpdateBeaconStrobe(float dt)
+    {
+        if (beaconMatInstance == null && statusBeaconLight == null) return;
+
+        if (State == EquipmentState.Faulted)
+        {
+            beaconPulseTimer = (beaconPulseTimer + dt) % 1.0f;
+            // Industrial double-flash strobe: two crisp high-HDR peaks at 5.2x
+            bool isPeak = (beaconPulseTimer >= 0.00f && beaconPulseTimer <= 0.14f) ||
+                          (beaconPulseTimer >= 0.24f && beaconPulseTimer <= 0.38f);
+            float emissionMultiplier = isPeak ? 5.2f : 0.45f;
+            float lightScale = isPeak ? 2.1f : 0.3f;
+            ApplyBeaconColorAndEmission(faultedColor, emissionMultiplier, lightScale);
+        }
+        else if (State == EquipmentState.Starting)
+        {
+            beaconPulseTimer += dt;
+            float pulse01 = 0.5f + 0.5f * Mathf.Sin(beaconPulseTimer * 6.5f);
+            float emissionMultiplier = Mathf.Lerp(1.5f, 2.7f, pulse01);
+            float lightScale = Mathf.Lerp(0.75f, 1.35f, pulse01);
+            ApplyBeaconColorAndEmission(startingColor, emissionMultiplier, lightScale);
+        }
+    }
+
+    private Color GetStateBeaconColor()
+    {
+        return State switch
         {
             EquipmentState.Starting => startingColor,
             EquipmentState.Running  => runningColor,
             EquipmentState.Faulted  => faultedColor,
             _                       => stoppedColor
         };
+    }
 
+    private void ApplyBeaconColorAndEmission(Color baseColor, float emissionMultiplier, float lightIntensityScale)
+    {
         if (beaconMatInstance != null)
         {
-            beaconMatInstance.color = c;
-            if (beaconMatInstance.HasProperty("_EmissionColor"))
-                beaconMatInstance.SetColor("_EmissionColor", c * 1.5f);
+            beaconMatInstance.EnableKeyword("_EMISSION");
+            if (beaconMatInstance.HasProperty(BaseColorPropId))
+                beaconMatInstance.SetColor(BaseColorPropId, baseColor);
+            else
+                beaconMatInstance.color = baseColor;
+
+            if (beaconMatInstance.HasProperty(EmissionColorPropId))
+                beaconMatInstance.SetColor(EmissionColorPropId, baseColor * emissionMultiplier);
         }
 
         if (statusBeaconLight != null)
-            statusBeaconLight.color = c;
+        {
+            statusBeaconLight.color = baseColor;
+            statusBeaconLight.intensity = baseBeaconLightIntensity * lightIntensityScale;
+        }
     }
 
     private void UpdateAudio(float dt)

@@ -7,6 +7,8 @@ public enum EquipmentType { Feeder, Crusher, Conveyor }
 public struct EquipmentTelemetry
 {
     public string EquipmentName;
+    public string EquipmentDescription;
+    public string InterlockRule;
     public EquipmentType Type;
     public EquipmentState State;
     public string PrimaryLabel;
@@ -15,7 +17,9 @@ public struct EquipmentTelemetry
     public string SecondaryValue;
     public float MotorAmps;
     public float MotorTempC;
+    public float VibrationMmS;
     public string FaultReason;
+    public string ActiveFaultSummary;
     public bool IsFaultLatched;
 }
 
@@ -24,6 +28,8 @@ public abstract class EquipmentNode : MonoBehaviour
     [Header("Identity")]
     [SerializeField] protected string equipmentName = "Machine";
     [SerializeField] protected EquipmentType equipmentType;
+    [SerializeField] protected string equipmentDescription = string.Empty;
+    [SerializeField] protected string interlockRule = string.Empty;
 
     [Header("Deterministic Timings")]
     [SerializeField] protected float startupDuration = 2.0f;
@@ -43,12 +49,16 @@ public abstract class EquipmentNode : MonoBehaviour
     [SerializeField] protected float runningVolume = 0.75f;
 
     public string EquipmentName => equipmentName;
+    public string EquipmentDescription => equipmentDescription;
+    public string InterlockRule => interlockRule;
     public EquipmentType Type => equipmentType;
     public EquipmentState State { get; private set; } = EquipmentState.Stopped;
     public bool IsFaultLatched { get; protected set; }
     public string FaultReason { get; protected set; } = string.Empty;
+    public string ActiveFaultSummary => string.IsNullOrEmpty(FaultReason) ? "None" : FaultReason;
     public float MotorAmps { get; protected set; }
     public float MotorTempC { get; protected set; } = 24f;
+    public float CurrentVibrationMmS { get; protected set; }
     public bool IsActive => State == EquipmentState.Running || State == EquipmentState.Starting;
 
     public event Action<EquipmentNode, EquipmentState, EquipmentState> OnStateChanged;

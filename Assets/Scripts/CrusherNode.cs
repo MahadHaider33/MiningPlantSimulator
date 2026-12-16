@@ -24,7 +24,9 @@ public class CrusherNode : EquipmentNode
     protected override void Awake()
     {
         equipmentType = EquipmentType.Crusher;
-        if (string.IsNullOrEmpty(equipmentName)) equipmentName = "Primary Crusher CR-01";
+        if (string.IsNullOrEmpty(equipmentName)) equipmentName = "Crusher";
+        if (string.IsNullOrEmpty(equipmentDescription)) equipmentDescription = "Crushes ore from the Feeder onto the Conveyor.";
+        if (string.IsNullOrEmpty(interlockRule)) interlockRule = "Requires Conveyor running.";
         base.Awake();
     }
 
@@ -35,6 +37,7 @@ public class CrusherNode : EquipmentNode
         MotorAmps = nominalAmps;
         MotorTempC = nominalTempC;
         VibrationMmS = 2.1f;
+        CurrentVibrationMmS = VibrationMmS;
         base.InitializeRunning();
     }
 
@@ -42,7 +45,7 @@ public class CrusherNode : EquipmentNode
     {
         if (downstreamConveyor == null || downstreamConveyor.State != EquipmentState.Running)
         {
-            reason = "Downstream Discharge Conveyor CV-01 must be RUNNING first.";
+            reason = "Conveyor must be running first.";
             return false;
         }
         return base.CanStart(out reason);
@@ -90,6 +93,7 @@ public class CrusherNode : EquipmentNode
             ? Mathf.Lerp(2.1f, 9.5f, overloadFactor)
             : 0.1f;
         VibrationMmS = Mathf.MoveTowards(VibrationMmS, targetVib, dt * 4f);
+        CurrentVibrationMmS = VibrationMmS;
 
         float targetTemp = State == EquipmentState.Running
             ? Mathf.Lerp(nominalTempC, 92f, overloadFactor)
@@ -109,15 +113,19 @@ public class CrusherNode : EquipmentNode
         return new EquipmentTelemetry
         {
             EquipmentName = equipmentName,
+            EquipmentDescription = equipmentDescription,
+            InterlockRule = interlockRule,
             Type = equipmentType,
             State = State,
             PrimaryLabel = "Chute Level",
             PrimaryValue = $"{ChuteLevelPct:F0} %",
-            SecondaryLabel = "Vibration",
-            SecondaryValue = $"{VibrationMmS:F1} mm/s",
+            SecondaryLabel = "Chute Load",
+            SecondaryValue = ChuteLevelPct >= 85f ? "CRITICAL" : (ChuteLevelPct >= 60f ? "ELEVATED" : "NORMAL"),
             MotorAmps = MotorAmps,
             MotorTempC = MotorTempC,
+            VibrationMmS = CurrentVibrationMmS,
             FaultReason = FaultReason,
+            ActiveFaultSummary = ActiveFaultSummary,
             IsFaultLatched = IsFaultLatched
         };
     }

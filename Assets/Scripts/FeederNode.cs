@@ -15,7 +15,9 @@ public class FeederNode : EquipmentNode
     protected override void Awake()
     {
         equipmentType = EquipmentType.Feeder;
-        if (string.IsNullOrEmpty(equipmentName)) equipmentName = "Apron Feeder FD-01";
+        if (string.IsNullOrEmpty(equipmentName)) equipmentName = "Feeder";
+        if (string.IsNullOrEmpty(equipmentDescription)) equipmentDescription = "Feeds raw rock into the Crusher.";
+        if (string.IsNullOrEmpty(interlockRule)) interlockRule = "Requires Crusher running.";
         base.Awake();
     }
 
@@ -24,6 +26,7 @@ public class FeederNode : EquipmentNode
         CurrentFeedRateTph = nominalFeedRateTph;
         MotorAmps = nominalAmps;
         MotorTempC = nominalTempC;
+        CurrentVibrationMmS = 1.6f;
         base.InitializeRunning();
     }
 
@@ -31,7 +34,7 @@ public class FeederNode : EquipmentNode
     {
         if (downstreamCrusher == null || downstreamCrusher.State != EquipmentState.Running)
         {
-            reason = "Downstream Primary Crusher CR-01 must be RUNNING first.";
+            reason = "Crusher must be running first.";
             return false;
         }
         return base.CanStart(out reason);
@@ -52,6 +55,14 @@ public class FeederNode : EquipmentNode
 
         float targetTemp = State == EquipmentState.Running ? nominalTempC : 25f;
         MotorTempC = Mathf.MoveTowards(MotorTempC, targetTemp, dt * 1.5f);
+
+        float targetVib = State switch
+        {
+            EquipmentState.Running  => Mathf.Lerp(0.4f, 1.6f, CurrentFeedRateTph / Mathf.Max(1f, nominalFeedRateTph)),
+            EquipmentState.Starting => 0.9f,
+            _                       => 0.0f
+        };
+        CurrentVibrationMmS = Mathf.MoveTowards(CurrentVibrationMmS, targetVib, dt * 3.0f);
     }
 
     public override EquipmentTelemetry GetTelemetry()
@@ -59,15 +70,19 @@ public class FeederNode : EquipmentNode
         return new EquipmentTelemetry
         {
             EquipmentName = equipmentName,
+            EquipmentDescription = equipmentDescription,
+            InterlockRule = interlockRule,
             Type = equipmentType,
             State = State,
             PrimaryLabel = "Feed Rate",
             PrimaryValue = $"{CurrentFeedRateTph:F0} t/h",
-            SecondaryLabel = "Hopper Status",
+            SecondaryLabel = "Hopper",
             SecondaryValue = State == EquipmentState.Running ? "FEEDING" : "ISOLATED",
             MotorAmps = MotorAmps,
             MotorTempC = MotorTempC,
+            VibrationMmS = CurrentVibrationMmS,
             FaultReason = FaultReason,
+            ActiveFaultSummary = ActiveFaultSummary,
             IsFaultLatched = IsFaultLatched
         };
     }

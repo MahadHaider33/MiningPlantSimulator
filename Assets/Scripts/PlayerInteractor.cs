@@ -43,8 +43,8 @@ public class PlayerInteractor : MonoBehaviour
         }
         else if (Input.GetKeyDown(KeyCode.F) && NearestEquipment is ConveyorNode conveyor && conveyor.IsJammed)
         {
-            conveyor.TryClearJam(out string feedback);
-            if (plantHUD != null) plantHUD.ShowToast(feedback);
+            bool cleared = conveyor.TryClearJam(out string feedback);
+            if (plantHUD != null) plantHUD.ShowToast(feedback, 4.5f, !cleared);
         }
     }
 

@@ -138,22 +138,22 @@ public class LocalHmiScreenFX : MonoBehaviour
             case EquipmentState.Running:
                 color = runningGreenColor;
                 emission = runningEmission;
-                statusLabel = "ONLINE // RUN";
+                statusLabel = "RUNNING";
                 break;
             case EquipmentState.Starting:
                 color = startingAmberColor;
                 emission = startingEmission;
-                statusLabel = "STARTING...";
+                statusLabel = "STARTING";
                 break;
             case EquipmentState.Faulted:
                 color = faultedRedColor;
                 emission = faultPeakEmission;
-                statusLabel = "FAULT // TRIP";
+                statusLabel = "FAULT";
                 break;
             default:
                 color = stoppedCyanColor;
                 emission = stoppedEmission;
-                statusLabel = "STANDBY // IDLE";
+                statusLabel = "STOPPED";
                 break;
         }
 

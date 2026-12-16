@@ -27,6 +27,10 @@ public class PlantDirector : MonoBehaviour
     [Header("Scenario Timing")]
     [SerializeField] private float faultTriggerDelaySeconds = 15f;
 
+    public FeederNode Feeder => feeder;
+    public CrusherNode Crusher => crusher;
+    public ConveyorNode Conveyor => conveyor;
+    public bool JamWasCleared => jamWasCleared;
     public ScenarioPhase Phase { get; private set; } = ScenarioPhase.PreShift;
     public float ShiftElapsedSeconds { get; private set; }
 
@@ -112,7 +116,7 @@ public class PlantDirector : MonoBehaviour
 
         Log("Shift started. All equipment operating normally.");
         SetPhase(ScenarioPhase.RunningNormal);
-        OnAlertChanged?.Invoke("STATUS NORMAL — Patrol floor and monitor plant telemetry.");
+        OnAlertChanged?.Invoke("PLANT RUNNING");
     }
 
     public void TriggerFaultNow()
@@ -122,8 +126,8 @@ public class PlantDirector : MonoBehaviour
         faultStartTime = ShiftElapsedSeconds;
         conveyor.TriggerJam("Ore Chute Blockage");
         SetPhase(ScenarioPhase.FaultActive);
-        Log("FAULT: Discharge Conveyor CV-01 tripped (Ore Chute Blockage).");
-        OnAlertChanged?.Invoke("ALARM: CV-01 BELT JAM — Inspect telemetry and isolate upstream feed!");
+        Log("FAULT: Conveyor jammed (Ore Chute Blockage).");
+        OnAlertChanged?.Invoke("ALERT: CONVEYOR JAMMED");
     }
 
     public void NotifyEquipmentInspected(EquipmentNode node)
@@ -161,14 +165,14 @@ public class PlantDirector : MonoBehaviour
     private void HandleJamCleared(ConveyorNode node)
     {
         jamWasCleared = true;
-        Log("Conveyor CV-01 blockage cleared with upstream isolated.");
-        OnAlertChanged?.Invoke("JAM CLEARED — Reset CV-01 fault and restart downstream-to-upstream.");
+        Log("Conveyor jam cleared safely with Feeder and Crusher stopped.");
+        OnAlertChanged?.Invoke("JAM CLEARED — RESET & RESTART");
     }
 
     private void HandleChuteOverflow(CrusherNode node)
     {
         if (Phase != ScenarioPhase.FaultActive) return;
-        Log("CRITICAL: Crusher CR-01 chute reached 100% overflow!");
+        Log("CRITICAL: Crusher chute reached 100% overflow!");
         CompleteScenario(passed: false, headline: "SCENARIO FAILED — CRUSHER CHUTE OVERFLOW");
     }
 

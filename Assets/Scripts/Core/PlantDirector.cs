@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using UnityEngine;
 
 public enum ScenarioPhase { PreShift, RunningNormal, FaultActive, Completed, FailedOverflow }
@@ -14,7 +13,6 @@ public struct ScenarioScorecard
     public bool ProperRestartSequence;
     public int InterlockViolations;
     public int UnsafeAttempts;
-    public List<string> ActionLog;
 }
 
 public class PlantDirector : MonoBehaviour
@@ -30,12 +28,9 @@ public class PlantDirector : MonoBehaviour
     public FeederNode Feeder => feeder;
     public CrusherNode Crusher => crusher;
     public ConveyorNode Conveyor => conveyor;
-    public bool JamWasCleared => jamWasCleared;
     public ScenarioPhase Phase { get; private set; } = ScenarioPhase.PreShift;
     public float ShiftElapsedSeconds { get; private set; }
 
-    public event Action<ScenarioPhase> OnPhaseChanged;
-    public event Action<string> OnAlertChanged;
     public event Action<ScenarioScorecard> OnScenarioEnded;
 
     private float faultStartTime = -1f;
@@ -43,39 +38,36 @@ public class PlantDirector : MonoBehaviour
     private bool jamWasCleared;
     private int interlockViolations;
     private int unsafeAttempts;
-    private readonly List<string> actionLog = new List<string>();
 
     private void OnEnable()
     {
-        SubscribeEquipment(feeder);
-        SubscribeEquipment(crusher);
-        SubscribeEquipment(conveyor);
-
-        if (conveyor != null)
-        {
-            conveyor.OnUnsafeClearAttempt += HandleUnsafeClearAttempt;
-            conveyor.OnJamCleared += HandleJamCleared;
-        }
+        if (feeder != null) feeder.OnInterlockBlocked += HandleInterlockBlocked;
         if (crusher != null)
         {
+            crusher.OnInterlockBlocked += HandleInterlockBlocked;
             crusher.OnChuteOverflow += HandleChuteOverflow;
+        }
+        if (conveyor != null)
+        {
+            conveyor.OnInterlockBlocked += HandleInterlockBlocked;
+            conveyor.OnUnsafeClearAttempt += HandleUnsafeClearAttempt;
+            conveyor.OnJamCleared += HandleJamCleared;
         }
     }
 
     private void OnDisable()
     {
-        UnsubscribeEquipment(feeder);
-        UnsubscribeEquipment(crusher);
-        UnsubscribeEquipment(conveyor);
-
-        if (conveyor != null)
-        {
-            conveyor.OnUnsafeClearAttempt -= HandleUnsafeClearAttempt;
-            conveyor.OnJamCleared -= HandleJamCleared;
-        }
+        if (feeder != null) feeder.OnInterlockBlocked -= HandleInterlockBlocked;
         if (crusher != null)
         {
+            crusher.OnInterlockBlocked -= HandleInterlockBlocked;
             crusher.OnChuteOverflow -= HandleChuteOverflow;
+        }
+        if (conveyor != null)
+        {
+            conveyor.OnInterlockBlocked -= HandleInterlockBlocked;
+            conveyor.OnUnsafeClearAttempt -= HandleUnsafeClearAttempt;
+            conveyor.OnJamCleared -= HandleJamCleared;
         }
     }
 
@@ -89,13 +81,12 @@ public class PlantDirector : MonoBehaviour
         if (Phase == ScenarioPhase.RunningNormal && ShiftElapsedSeconds >= faultTriggerDelaySeconds)
             TriggerFaultNow();
 
-        // Check recovery completion
         if (Phase == ScenarioPhase.FaultActive && jamWasCleared &&
-            conveyor.State == EquipmentState.Running &&
-            crusher.State == EquipmentState.Running &&
-            feeder.State == EquipmentState.Running)
+            conveyor != null && conveyor.State == EquipmentState.Running &&
+            crusher != null && crusher.State == EquipmentState.Running &&
+            feeder != null && feeder.State == EquipmentState.Running)
         {
-            CompleteScenario(passed: true, headline: "PLANT RESTORED SAFELY");
+            CompleteScenario(true, "Shift Complete: Plant Restored");
         }
     }
 
@@ -107,79 +98,53 @@ public class PlantDirector : MonoBehaviour
         jamWasCleared = false;
         interlockViolations = 0;
         unsafeAttempts = 0;
-        actionLog.Clear();
 
-        // Initialize plant in steady running state (downstream -> upstream)
         conveyor?.InitializeRunning();
         crusher?.InitializeRunning();
         feeder?.InitializeRunning();
 
-        Log("Shift started. All equipment operating normally.");
-        SetPhase(ScenarioPhase.RunningNormal);
-        OnAlertChanged?.Invoke("PLANT RUNNING");
+        Phase = ScenarioPhase.RunningNormal;
     }
 
     public void TriggerFaultNow()
     {
-        if (Phase != ScenarioPhase.RunningNormal) return;
+        if (Phase != ScenarioPhase.RunningNormal || conveyor == null) return;
 
         faultStartTime = ShiftElapsedSeconds;
         conveyor.TriggerJam("Ore Chute Blockage");
-        SetPhase(ScenarioPhase.FaultActive);
-        Log("FAULT: Conveyor jammed (Ore Chute Blockage).");
-        OnAlertChanged?.Invoke("ALERT: CONVEYOR JAMMED");
+        Phase = ScenarioPhase.FaultActive;
     }
 
     public void NotifyEquipmentInspected(EquipmentNode node)
     {
         if (Phase == ScenarioPhase.FaultActive && firstInspectAfterFaultTime < 0f)
-        {
             firstInspectAfterFaultTime = ShiftElapsedSeconds;
-            Log($"Inspected {node.EquipmentName} ({firstInspectAfterFaultTime - faultStartTime:F1}s after alarm).");
-        }
-    }
-
-    private void HandleStateChanged(EquipmentNode node, EquipmentState prev, EquipmentState next)
-    {
-        if (Phase == ScenarioPhase.PreShift) return;
-        Log($"{node.EquipmentName}: {prev} -> {next}");
     }
 
     private void HandleInterlockBlocked(EquipmentNode node, string reason)
     {
         interlockViolations++;
-        Log($"INTERLOCK BLOCKED on {node.EquipmentName}: {reason}");
-    }
-
-    private void HandleFaultReset(EquipmentNode node)
-    {
-        Log($"{node.EquipmentName} latched fault reset.");
     }
 
     private void HandleUnsafeClearAttempt(ConveyorNode node, string reason)
     {
         unsafeAttempts++;
-        Log($"SAFETY WARNING: {reason}");
     }
 
     private void HandleJamCleared(ConveyorNode node)
     {
         jamWasCleared = true;
-        Log("Conveyor jam cleared safely with Feeder and Crusher stopped.");
-        OnAlertChanged?.Invoke("JAM CLEARED — RESET & RESTART");
     }
 
     private void HandleChuteOverflow(CrusherNode node)
     {
         if (Phase != ScenarioPhase.FaultActive) return;
-        Log("CRITICAL: Crusher chute reached 100% overflow!");
-        CompleteScenario(passed: false, headline: "SCENARIO FAILED — CRUSHER CHUTE OVERFLOW");
+        CompleteScenario(false, "Shift Failed: Crusher Overflow");
     }
 
     private void CompleteScenario(bool passed, string headline)
     {
-        SetPhase(passed ? ScenarioPhase.Completed : ScenarioPhase.FailedOverflow);
-        OnAlertChanged?.Invoke(headline);
+        Phase = passed ? ScenarioPhase.Completed : ScenarioPhase.FailedOverflow;
 
         float detection = (faultStartTime >= 0f && firstInspectAfterFaultTime >= 0f)
             ? firstInspectAfterFaultTime - faultStartTime
@@ -190,41 +155,13 @@ public class PlantDirector : MonoBehaviour
             Passed = passed,
             Headline = headline,
             DetectionSeconds = detection,
-            IsolatedUpstreamInTime = !crusher.HasOverflowed,
+            IsolatedUpstreamInTime = crusher == null || !crusher.HasOverflowed,
             SafeClearance = unsafeAttempts == 0 && jamWasCleared,
             ProperRestartSequence = passed && interlockViolations == 0,
             InterlockViolations = interlockViolations,
-            UnsafeAttempts = unsafeAttempts,
-            ActionLog = new List<string>(actionLog)
+            UnsafeAttempts = unsafeAttempts
         };
 
         OnScenarioEnded?.Invoke(card);
-    }
-
-    private void SubscribeEquipment(EquipmentNode node)
-    {
-        if (node == null) return;
-        node.OnStateChanged += HandleStateChanged;
-        node.OnInterlockBlocked += HandleInterlockBlocked;
-        node.OnFaultReset += HandleFaultReset;
-    }
-
-    private void UnsubscribeEquipment(EquipmentNode node)
-    {
-        if (node == null) return;
-        node.OnStateChanged -= HandleStateChanged;
-        node.OnInterlockBlocked -= HandleInterlockBlocked;
-        node.OnFaultReset -= HandleFaultReset;
-    }
-
-    private void SetPhase(ScenarioPhase next)
-    {
-        Phase = next;
-        OnPhaseChanged?.Invoke(Phase);
-    }
-
-    private void Log(string entry)
-    {
-        actionLog.Add($"[{ShiftElapsedSeconds:000.0}s] {entry}");
     }
 }

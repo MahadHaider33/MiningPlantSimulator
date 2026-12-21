@@ -1,9 +1,5 @@
 using UnityEngine;
 
-/// <summary>
-/// Vibrates ONLY the Crusher's visual chassis mesh (cover-window) proportionally to
-/// CrusherNode load and vibration telemetry without moving colliders or status beacons.
-/// </summary>
 public class CrusherVibrationFX : MonoBehaviour
 {
     [Header("References")]
@@ -20,7 +16,7 @@ public class CrusherVibrationFX : MonoBehaviour
 
     private Vector3 baseLocalPosition;
     private Quaternion baseLocalRotation;
-    private bool hasCapturedBasePose;
+    private bool capturedPose;
     private float currentBlend;
     private float phase;
 
@@ -51,69 +47,53 @@ public class CrusherVibrationFX : MonoBehaviour
         if (crusherNode == null || visualMeshTarget == null || visualMeshTarget == transform)
             return;
 
-        if (!hasCapturedBasePose)
+        if (!capturedPose)
             CaptureBasePose();
 
         float dt = Time.deltaTime;
-        bool active = crusherNode.State == EquipmentState.Running || crusherNode.State == EquipmentState.Starting;
-
         float targetBlend = 0f;
-        float overload01 = 0f;
+        float overload = 0f;
 
-        if (active)
+        if (crusherNode.IsActive)
         {
-            overload01 = Mathf.InverseLerp(2.1f, 9.5f, crusherNode.VibrationMmS);
+            overload = Mathf.InverseLerp(2.1f, 9.5f, crusherNode.VibrationMmS);
             targetBlend = crusherNode.State == EquipmentState.Starting ? 0.45f : 1.0f;
         }
 
         currentBlend = Mathf.MoveTowards(currentBlend, targetBlend, dt * blendSpeed);
-
         if (currentBlend <= 0.0005f)
         {
             RestoreBasePose();
             return;
         }
 
-        float freq = Mathf.Lerp(nominalFrequencyHz, overloadFrequencyHz, overload01);
-        float amp = Mathf.Lerp(nominalAmplitude, overloadAmplitude, overload01) * currentBlend;
+        float freq = Mathf.Lerp(nominalFrequencyHz, overloadFrequencyHz, overload);
+        float amp = Mathf.Lerp(nominalAmplitude, overloadAmplitude, overload) * currentBlend;
 
-        phase += dt * freq * Mathf.PI * 2f;
-        if (phase > 10000f) phase -= 10000f;
+        phase = (phase + dt * freq * Mathf.PI * 2f) % 10000f;
 
-        // Multi-harmonic mechanical oscillation (frame-rate independent)
         float ox = (Mathf.Sin(phase) + 0.45f * Mathf.Sin(phase * 1.73f)) * amp;
         float oy = (Mathf.Cos(phase * 1.31f) + 0.35f * Mathf.Sin(phase * 2.11f)) * (amp * 0.65f);
         float oz = (Mathf.Sin(phase * 0.87f + 1.2f) + 0.40f * Mathf.Cos(phase * 1.91f)) * amp;
 
-        float tilt = Mathf.Lerp(0.18f, maxTiltDegrees, overload01) * currentBlend;
-        float rx = Mathf.Sin(phase * 0.93f) * tilt;
-        float rz = Mathf.Cos(phase * 1.17f) * tilt;
-
+        float tilt = Mathf.Lerp(0.18f, maxTiltDegrees, overload) * currentBlend;
         visualMeshTarget.localPosition = baseLocalPosition + new Vector3(ox, oy, oz);
-        visualMeshTarget.localRotation = baseLocalRotation * Quaternion.Euler(rx, 0f, rz);
-    }
-
-    public void SetVisualMeshTarget(Transform target)
-    {
-        RestoreBasePose();
-        visualMeshTarget = target;
-        hasCapturedBasePose = false;
-        CaptureBasePose();
+        visualMeshTarget.localRotation = baseLocalRotation * Quaternion.Euler(Mathf.Sin(phase * 0.93f) * tilt, 0f, Mathf.Cos(phase * 1.17f) * tilt);
     }
 
     private void CaptureBasePose()
     {
-        if (visualMeshTarget == null || visualMeshTarget == transform || hasCapturedBasePose)
+        if (visualMeshTarget == null || visualMeshTarget == transform || capturedPose)
             return;
 
         baseLocalPosition = visualMeshTarget.localPosition;
         baseLocalRotation = visualMeshTarget.localRotation;
-        hasCapturedBasePose = true;
+        capturedPose = true;
     }
 
     private void RestoreBasePose()
     {
-        if (!hasCapturedBasePose || visualMeshTarget == null || visualMeshTarget == transform)
+        if (!capturedPose || visualMeshTarget == null || visualMeshTarget == transform)
             return;
 
         visualMeshTarget.localPosition = baseLocalPosition;

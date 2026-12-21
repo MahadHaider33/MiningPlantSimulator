@@ -9,11 +9,10 @@ public class ConveyorNode : EquipmentNode
 
     [Header("Operating Specs")]
     [SerializeField] private float nominalSpeedMs = 2.4f;
-    [SerializeField] private float nominalThroughputTph = 130f;
     [SerializeField] private float nominalAmps = 32f;
     [SerializeField] private float nominalTempC = 52f;
 
-    [Header("Visuals & Alarm (Optional)")]
+    [Header("Visuals & Alarm")]
     [SerializeField] private Renderer beltRenderer;
     [SerializeField] private float uvScrollMultiplier = 0.45f;
     [SerializeField] private Transform beltStart;
@@ -23,7 +22,6 @@ public class ConveyorNode : EquipmentNode
     [SerializeField] private AudioSource alarmAudio;
 
     public float BeltSpeedMs { get; private set; }
-    public float ThroughputTph => State == EquipmentState.Running ? nominalThroughputTph : 0f;
     public bool IsJammed { get; private set; }
     public bool AreUpstreamMachinesStopped =>
         (upstreamFeeder == null || !upstreamFeeder.IsActive) &&
@@ -36,12 +34,16 @@ public class ConveyorNode : EquipmentNode
     private float[] oreProgress;
     private Material beltMat;
 
+    public void Connect(FeederNode feeder, CrusherNode crusher)
+    {
+        upstreamFeeder = feeder;
+        upstreamCrusher = crusher;
+    }
+
     protected override void Awake()
     {
         equipmentType = EquipmentType.Conveyor;
         if (string.IsNullOrEmpty(equipmentName)) equipmentName = "Conveyor";
-        if (string.IsNullOrEmpty(equipmentDescription)) equipmentDescription = "Moves crushed ore to the discharge bin.";
-        if (string.IsNullOrEmpty(interlockRule)) interlockRule = "Stop Feeder & Crusher before clearing a jam.";
         base.Awake();
 
         if (beltRenderer != null)
@@ -63,6 +65,19 @@ public class ConveyorNode : EquipmentNode
         }
     }
 
+    protected override void OnDestroy()
+    {
+        if (beltMat != null)
+        {
+            if (Application.isPlaying)
+                Destroy(beltMat);
+            else
+                DestroyImmediate(beltMat);
+            beltMat = null;
+        }
+        base.OnDestroy();
+    }
+
     public override void InitializeRunning()
     {
         IsJammed = false;
@@ -71,7 +86,6 @@ public class ConveyorNode : EquipmentNode
         BeltSpeedMs = nominalSpeedMs;
         MotorAmps = nominalAmps;
         MotorTempC = nominalTempC;
-        CurrentVibrationMmS = 1.8f;
         base.InitializeRunning();
     }
 
@@ -80,8 +94,8 @@ public class ConveyorNode : EquipmentNode
         if (IsJammed) return;
         IsJammed = true;
         BeltSpeedMs = 0f;
-        MotorAmps = 95f; // Brief deterministic spike visible before decay
-        TripFault(reason, latch: true);
+        MotorAmps = 95f;
+        TripFault(reason);
 
         if (jamVisual != null) jamVisual.SetActive(true);
         if (alarmAudio != null && !alarmAudio.isPlaying) alarmAudio.Play();
@@ -95,11 +109,7 @@ public class ConveyorNode : EquipmentNode
             return false;
         }
 
-        // Safety interlock: refuse clearance while upstream equipment is active
-        bool feederActive = upstreamFeeder != null && upstreamFeeder.IsActive;
-        bool crusherActive = upstreamCrusher != null && upstreamCrusher.IsActive;
-
-        if (feederActive || crusherActive)
+        if (!AreUpstreamMachinesStopped)
         {
             feedback = "UNSAFE ACTION: Stop Feeder and Crusher before clearing the jam.";
             OnUnsafeClearAttempt?.Invoke(this, feedback);
@@ -143,28 +153,16 @@ public class ConveyorNode : EquipmentNode
             EquipmentState.Starting => nominalSpeedMs * (startupTimer / Mathf.Max(0.1f, startupDuration)),
             _                       => 0f
         };
-
         BeltSpeedMs = Mathf.MoveTowards(BeltSpeedMs, targetSpeed, dt * 3.0f);
 
         float targetAmps = State switch
         {
             EquipmentState.Running  => nominalAmps,
-            EquipmentState.Starting => nominalAmps * 1.25f, // Deterministic inrush
+            EquipmentState.Starting => nominalAmps * 1.25f,
             _                       => 0f
         };
         MotorAmps = Mathf.MoveTowards(MotorAmps, targetAmps, dt * 40f);
-
-        float targetTemp = State == EquipmentState.Running ? nominalTempC : 26f;
-        MotorTempC = Mathf.MoveTowards(MotorTempC, targetTemp, dt * 1.5f);
-
-        float targetVib = State switch
-        {
-            EquipmentState.Running  => Mathf.Lerp(0.4f, 1.8f, BeltSpeedMs / Mathf.Max(0.1f, nominalSpeedMs)),
-            EquipmentState.Starting => 1.1f,
-            EquipmentState.Faulted  => IsJammed ? 0.3f : 0.0f,
-            _                       => 0.0f
-        };
-        CurrentVibrationMmS = Mathf.MoveTowards(CurrentVibrationMmS, targetVib, dt * 3.0f);
+        MotorTempC = Mathf.MoveTowards(MotorTempC, State == EquipmentState.Running ? nominalTempC : 26f, dt * 1.5f);
 
         UpdateBeltVisuals(dt);
     }
@@ -200,20 +198,14 @@ public class ConveyorNode : EquipmentNode
         return new EquipmentTelemetry
         {
             EquipmentName = equipmentName,
-            EquipmentDescription = equipmentDescription,
-            InterlockRule = interlockRule,
             Type = equipmentType,
             State = State,
             PrimaryLabel = "Belt Speed",
             PrimaryValue = $"{BeltSpeedMs:F1} m/s",
-            SecondaryLabel = "Belt Sensor",
             SecondaryValue = IsJammed ? "JAMMED" : "CLEAR",
             MotorAmps = MotorAmps,
             MotorTempC = MotorTempC,
-            VibrationMmS = CurrentVibrationMmS,
-            FaultReason = FaultReason,
-            ActiveFaultSummary = ActiveFaultSummary,
-            IsFaultLatched = IsFaultLatched
+            FaultReason = FaultReason
         };
     }
 }

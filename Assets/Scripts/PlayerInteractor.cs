@@ -5,7 +5,6 @@ public class PlayerInteractor : MonoBehaviour
     [Header("References")]
     [SerializeField] private PlantDirector plantDirector;
     [SerializeField] private PlantHUD plantHUD;
-    [Tooltip("Drag the ThirdPersonController script from PlayerArmature here to pause movement during HMI inspection.")]
     [SerializeField] private MonoBehaviour playerMovementScript;
 
     [Header("Interaction Settings")]
@@ -20,7 +19,6 @@ public class PlayerInteractor : MonoBehaviour
 
     private void Update()
     {
-        // Demo shortcut to trigger the conveyor jam immediately
         if (Input.GetKeyDown(KeyCode.J) && plantDirector != null)
             plantDirector.TriggerFaultNow();
 
@@ -51,11 +49,12 @@ public class PlayerInteractor : MonoBehaviour
     public void SetGameplayInputEnabled(bool enabled)
     {
         gameplayInputEnabled = enabled;
+        bool canMove = enabled && !IsInspecting;
         if (playerMovementScript != null)
-            playerMovementScript.enabled = enabled && !IsInspecting;
+            playerMovementScript.enabled = canMove;
 
-        Cursor.lockState = (enabled && !IsInspecting) ? CursorLockMode.Locked : CursorLockMode.None;
-        Cursor.visible = !enabled || IsInspecting;
+        Cursor.lockState = canMove ? CursorLockMode.Locked : CursorLockMode.None;
+        Cursor.visible = !canMove;
     }
 
     public void OpenInspection(EquipmentNode node)
@@ -89,9 +88,9 @@ public class PlayerInteractor : MonoBehaviour
         EquipmentNode closest = null;
         float bestDistSq = float.MaxValue;
 
-        foreach (Collider col in hits)
+        for (int i = 0; i < hits.Length; i++)
         {
-            EquipmentNode node = col.GetComponentInParent<EquipmentNode>();
+            EquipmentNode node = hits[i].GetComponentInParent<EquipmentNode>();
             if (node == null) continue;
 
             float dSq = (node.transform.position - transform.position).sqrMagnitude;

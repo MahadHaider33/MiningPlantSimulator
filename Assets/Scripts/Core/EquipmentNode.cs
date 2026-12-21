@@ -7,20 +7,14 @@ public enum EquipmentType { Feeder, Crusher, Conveyor }
 public struct EquipmentTelemetry
 {
     public string EquipmentName;
-    public string EquipmentDescription;
-    public string InterlockRule;
     public EquipmentType Type;
     public EquipmentState State;
     public string PrimaryLabel;
     public string PrimaryValue;
-    public string SecondaryLabel;
     public string SecondaryValue;
     public float MotorAmps;
     public float MotorTempC;
-    public float VibrationMmS;
     public string FaultReason;
-    public string ActiveFaultSummary;
-    public bool IsFaultLatched;
 }
 
 public abstract class EquipmentNode : MonoBehaviour
@@ -28,13 +22,11 @@ public abstract class EquipmentNode : MonoBehaviour
     [Header("Identity")]
     [SerializeField] protected string equipmentName = "Machine";
     [SerializeField] protected EquipmentType equipmentType;
-    [SerializeField] protected string equipmentDescription = string.Empty;
-    [SerializeField] protected string interlockRule = string.Empty;
 
-    [Header("Deterministic Timings")]
+    [Header("Timings")]
     [SerializeField] protected float startupDuration = 2.0f;
 
-    [Header("Status Beacon (Optional)")]
+    [Header("Status Beacon")]
     [SerializeField] private Renderer statusBeaconRenderer;
     [SerializeField] private Light statusBeaconLight;
     [SerializeField] private Color stoppedColor = new Color(0.35f, 0.35f, 0.35f);
@@ -42,23 +34,19 @@ public abstract class EquipmentNode : MonoBehaviour
     [SerializeField] private Color runningColor = new Color(0.15f, 0.85f, 0.3f);
     [SerializeField] private Color faultedColor = new Color(0.95f, 0.15f, 0.15f);
 
-    [Header("3D Spatial Audio (Optional)")]
+    [Header("Audio")]
     [SerializeField] protected AudioSource machineAudio;
     [SerializeField] protected float basePitch = 0.85f;
     [SerializeField] protected float maxPitch = 1.25f;
     [SerializeField] protected float runningVolume = 0.75f;
 
     public string EquipmentName => equipmentName;
-    public string EquipmentDescription => equipmentDescription;
-    public string InterlockRule => interlockRule;
     public EquipmentType Type => equipmentType;
     public EquipmentState State { get; private set; } = EquipmentState.Stopped;
     public bool IsFaultLatched { get; protected set; }
     public string FaultReason { get; protected set; } = string.Empty;
-    public string ActiveFaultSummary => string.IsNullOrEmpty(FaultReason) ? "None" : FaultReason;
     public float MotorAmps { get; protected set; }
     public float MotorTempC { get; protected set; } = 24f;
-    public float CurrentVibrationMmS { get; protected set; }
     public bool IsActive => State == EquipmentState.Running || State == EquipmentState.Starting;
 
     public event Action<EquipmentNode, EquipmentState, EquipmentState> OnStateChanged;
@@ -66,20 +54,20 @@ public abstract class EquipmentNode : MonoBehaviour
     public event Action<EquipmentNode> OnFaultReset;
 
     protected float startupTimer;
-    private Material beaconMatInstance;
+    private Material beaconMat;
     private float baseBeaconLightIntensity = 2f;
     private float beaconPulseTimer;
 
-    private static readonly int BaseColorPropId = Shader.PropertyToID("_BaseColor");
-    private static readonly int EmissionColorPropId = Shader.PropertyToID("_EmissionColor");
+    private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+    private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
 
     protected virtual void Awake()
     {
         if (statusBeaconRenderer != null)
         {
-            beaconMatInstance = statusBeaconRenderer.material;
-            beaconMatInstance.EnableKeyword("_EMISSION");
-            beaconMatInstance.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeIndirectEmission;
+            beaconMat = statusBeaconRenderer.material;
+            beaconMat.EnableKeyword("_EMISSION");
+            beaconMat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeIndirectEmission;
         }
 
         if (statusBeaconLight != null)
@@ -87,7 +75,7 @@ public abstract class EquipmentNode : MonoBehaviour
 
         if (machineAudio != null)
         {
-            machineAudio.spatialBlend = 1.0f; // Full 3D spatial audio
+            machineAudio.spatialBlend = 1.0f;
             machineAudio.loop = true;
             machineAudio.playOnAwake = false;
         }
@@ -95,10 +83,25 @@ public abstract class EquipmentNode : MonoBehaviour
         ApplyBeaconVisuals();
     }
 
+    protected virtual void OnDestroy()
+    {
+        if (beaconMat != null)
+        {
+            if (Application.isPlaying)
+                Destroy(beaconMat);
+            else
+                DestroyImmediate(beaconMat);
+            beaconMat = null;
+        }
+    }
+
     protected virtual void Update()
     {
-        float dt = Time.deltaTime;
+        Tick(Time.deltaTime);
+    }
 
+    public void Tick(float dt)
+    {
         if (State == EquipmentState.Starting)
         {
             startupTimer += dt;
@@ -137,9 +140,9 @@ public abstract class EquipmentNode : MonoBehaviour
             return false;
         }
 
-        if (!CanStart(out string blockReason))
+        if (!CanStart(out string reason))
         {
-            feedback = $"INTERLOCK: {blockReason}";
+            feedback = $"INTERLOCK: {reason}";
             OnInterlockBlocked?.Invoke(this, feedback);
             return false;
         }
@@ -170,13 +173,6 @@ public abstract class EquipmentNode : MonoBehaviour
         return true;
     }
 
-    public virtual void EmergencyStop()
-    {
-        startupTimer = 0f;
-        if (State != EquipmentState.Faulted)
-            SetState(EquipmentState.Stopped);
-    }
-
     public virtual bool RequestFaultReset(out string feedback)
     {
         if (State != EquipmentState.Faulted && !IsFaultLatched)
@@ -185,9 +181,9 @@ public abstract class EquipmentNode : MonoBehaviour
             return false;
         }
 
-        if (!CanResetFault(out string blockReason))
+        if (!CanResetFault(out string reason))
         {
-            feedback = $"RESET BLOCKED: {blockReason}";
+            feedback = $"RESET BLOCKED: {reason}";
             OnInterlockBlocked?.Invoke(this, feedback);
             return false;
         }
@@ -212,28 +208,35 @@ public abstract class EquipmentNode : MonoBehaviour
         return true;
     }
 
-    protected void TripFault(string reason, bool latch = true)
+    protected void TripFault(string reason)
     {
         FaultReason = reason;
-        IsFaultLatched = latch;
+        IsFaultLatched = true;
         startupTimer = 0f;
         SetState(EquipmentState.Faulted);
     }
 
-    protected void SetState(EquipmentState newState)
+    protected void SetState(EquipmentState next)
     {
-        if (State == newState) return;
+        if (State == next) return;
         EquipmentState previous = State;
-        State = newState;
+        State = next;
         ApplyBeaconVisuals();
-        OnStateChanged?.Invoke(this, previous, newState);
+        OnStateChanged?.Invoke(this, previous, next);
     }
 
     private void ApplyBeaconVisuals()
     {
         beaconPulseTimer = 0f;
-        Color c = GetStateBeaconColor();
-        float emissionMultiplier = State switch
+        Color color = State switch
+        {
+            EquipmentState.Starting => startingColor,
+            EquipmentState.Running  => runningColor,
+            EquipmentState.Faulted  => faultedColor,
+            _                       => stoppedColor
+        };
+
+        float emission = State switch
         {
             EquipmentState.Starting => 2.1f,
             EquipmentState.Running  => 2.4f,
@@ -241,62 +244,45 @@ public abstract class EquipmentNode : MonoBehaviour
             _                       => 0.25f
         };
 
-        ApplyBeaconColorAndEmission(c, emissionMultiplier, State == EquipmentState.Stopped ? 0.35f : 1.0f);
+        SetBeaconOutput(color, emission, State == EquipmentState.Stopped ? 0.35f : 1.0f);
     }
 
     private void UpdateBeaconStrobe(float dt)
     {
-        if (beaconMatInstance == null && statusBeaconLight == null) return;
+        if (beaconMat == null && statusBeaconLight == null) return;
 
         if (State == EquipmentState.Faulted)
         {
             beaconPulseTimer = (beaconPulseTimer + dt) % 1.0f;
-            // Industrial double-flash strobe: two crisp high-HDR peaks at 5.2x
-            bool isPeak = (beaconPulseTimer >= 0.00f && beaconPulseTimer <= 0.14f) ||
-                          (beaconPulseTimer >= 0.24f && beaconPulseTimer <= 0.38f);
-            float emissionMultiplier = isPeak ? 5.2f : 0.45f;
-            float lightScale = isPeak ? 2.1f : 0.3f;
-            ApplyBeaconColorAndEmission(faultedColor, emissionMultiplier, lightScale);
+            bool peak = (beaconPulseTimer <= 0.14f) || (beaconPulseTimer >= 0.24f && beaconPulseTimer <= 0.38f);
+            SetBeaconOutput(faultedColor, peak ? 5.2f : 0.45f, peak ? 2.1f : 0.3f);
         }
         else if (State == EquipmentState.Starting)
         {
             beaconPulseTimer += dt;
-            float pulse01 = 0.5f + 0.5f * Mathf.Sin(beaconPulseTimer * 6.5f);
-            float emissionMultiplier = Mathf.Lerp(1.5f, 2.7f, pulse01);
-            float lightScale = Mathf.Lerp(0.75f, 1.35f, pulse01);
-            ApplyBeaconColorAndEmission(startingColor, emissionMultiplier, lightScale);
+            float wave = 0.5f + 0.5f * Mathf.Sin(beaconPulseTimer * 6.5f);
+            SetBeaconOutput(startingColor, Mathf.Lerp(1.5f, 2.7f, wave), Mathf.Lerp(0.75f, 1.35f, wave));
         }
     }
 
-    private Color GetStateBeaconColor()
+    private void SetBeaconOutput(Color color, float emissionMultiplier, float lightScale)
     {
-        return State switch
+        if (beaconMat != null)
         {
-            EquipmentState.Starting => startingColor,
-            EquipmentState.Running  => runningColor,
-            EquipmentState.Faulted  => faultedColor,
-            _                       => stoppedColor
-        };
-    }
-
-    private void ApplyBeaconColorAndEmission(Color baseColor, float emissionMultiplier, float lightIntensityScale)
-    {
-        if (beaconMatInstance != null)
-        {
-            beaconMatInstance.EnableKeyword("_EMISSION");
-            if (beaconMatInstance.HasProperty(BaseColorPropId))
-                beaconMatInstance.SetColor(BaseColorPropId, baseColor);
+            beaconMat.EnableKeyword("_EMISSION");
+            if (beaconMat.HasProperty(BaseColorId))
+                beaconMat.SetColor(BaseColorId, color);
             else
-                beaconMatInstance.color = baseColor;
+                beaconMat.color = color;
 
-            if (beaconMatInstance.HasProperty(EmissionColorPropId))
-                beaconMatInstance.SetColor(EmissionColorPropId, baseColor * emissionMultiplier);
+            if (beaconMat.HasProperty(EmissionColorId))
+                beaconMat.SetColor(EmissionColorId, color * emissionMultiplier);
         }
 
         if (statusBeaconLight != null)
         {
-            statusBeaconLight.color = baseColor;
-            statusBeaconLight.intensity = baseBeaconLightIntensity * lightIntensityScale;
+            statusBeaconLight.color = color;
+            statusBeaconLight.intensity = baseBeaconLightIntensity * lightScale;
         }
     }
 
@@ -304,19 +290,17 @@ public abstract class EquipmentNode : MonoBehaviour
     {
         if (machineAudio == null || machineAudio.clip == null) return;
 
-        float load = Mathf.Clamp01(GetNormalizedAudioLoad());
-        bool shouldPlay = State == EquipmentState.Running || State == EquipmentState.Starting;
-
-        if (shouldPlay && !machineAudio.isPlaying)
+        bool active = IsActive;
+        if (active && !machineAudio.isPlaying)
             machineAudio.Play();
 
-        float targetVol = shouldPlay ? runningVolume : 0f;
-        float targetPitch = Mathf.Lerp(basePitch, maxPitch, load);
+        float targetVol = active ? runningVolume : 0f;
+        float targetPitch = Mathf.Lerp(basePitch, maxPitch, Mathf.Clamp01(GetNormalizedAudioLoad()));
 
         machineAudio.volume = Mathf.MoveTowards(machineAudio.volume, targetVol, dt * 1.5f);
         machineAudio.pitch = Mathf.MoveTowards(machineAudio.pitch, targetPitch, dt * 1.0f);
 
-        if (!shouldPlay && machineAudio.volume <= 0.01f && machineAudio.isPlaying)
+        if (!active && machineAudio.volume <= 0.01f && machineAudio.isPlaying)
             machineAudio.Stop();
     }
 

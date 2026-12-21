@@ -13,7 +13,7 @@ public class PlantHUD : MonoBehaviour
     [SerializeField] private GameObject startOverlayPanel;
     [SerializeField] private Button startShiftButton;
 
-    [Header("HUD Bar & Prompts")]
+    [Header("HUD")]
     [SerializeField] private GameObject hudRoot;
     [SerializeField] private TextMeshProUGUI timerText;
     [SerializeField] private TextMeshProUGUI alertBannerText;
@@ -40,44 +40,40 @@ public class PlantHUD : MonoBehaviour
     [SerializeField] private Button hmiResetFaultButton;
     [SerializeField] private Button hmiCloseButton;
 
-    [Header("Debrief Scorecard Panel")]
+    [Header("Debrief Panel")]
     [SerializeField] private GameObject debriefPanel;
     [SerializeField] private TextMeshProUGUI debriefHeadlineText;
     [SerializeField] private TextMeshProUGUI debriefBodyText;
     [SerializeField] private Button restartShiftButton;
 
-    private static readonly Color ColorHudDark = new Color(0f, 0f, 0f, 0.65f);
-    private static readonly Color ColorAlarmDark = new Color(0.45f, 0.08f, 0.08f, 0.80f);
-    private static readonly Color ColorAlarmPulse = new Color(0.68f, 0.12f, 0.12f, 0.86f);
-    private static readonly Color ColorToastWarn = new Color(0.42f, 0.10f, 0.10f, 0.80f);
+    private static readonly Color HudDark = new Color(0f, 0f, 0f, 0.65f);
+    private static readonly Color AlarmDark = new Color(0.45f, 0.08f, 0.08f, 0.80f);
+    private static readonly Color AlarmPulse = new Color(0.68f, 0.12f, 0.12f, 0.86f);
+    private static readonly Color ToastWarn = new Color(0.42f, 0.10f, 0.10f, 0.80f);
 
-    private const string HexWhite = "#F0F0F0";
-    private const string HexLabel = "#B5B5B5";
-    private const string HexMuted = "#9A9A9A";
-    private const string HexGreen = "#78D88F";
-    private const string HexAmber = "#F2C14E";
-    private const string HexRed = "#F06464";
+    private const string White = "#F0F0F0";
+    private const string Label = "#B5B5B5";
+    private const string Muted = "#9A9A9A";
+    private const string Green = "#78D88F";
+    private const string Amber = "#F2C14E";
+    private const string Red = "#F06464";
 
-    private EquipmentNode currentHMINode;
+    private EquipmentNode currentNode;
     private float toastTimer;
-    private bool isGuideVisible = true;
-    private readonly StringBuilder sb = new StringBuilder(512);
+    private bool showGuide = true;
+    private readonly StringBuilder sb = new StringBuilder(256);
 
     private void Start()
     {
-        startShiftButton?.onClick.AddListener(OnStartShiftClicked);
-        restartShiftButton?.onClick.AddListener(OnStartShiftClicked);
-
-        hmiStartButton?.onClick.AddListener(OnHMIStart);
-        hmiStopButton?.onClick.AddListener(OnHMIStop);
-        hmiResetFaultButton?.onClick.AddListener(OnHMIResetFault);
+        startShiftButton?.onClick.AddListener(StartShift);
+        restartShiftButton?.onClick.AddListener(StartShift);
+        hmiStartButton?.onClick.AddListener(OnStartClicked);
+        hmiStopButton?.onClick.AddListener(OnStopClicked);
+        hmiResetFaultButton?.onClick.AddListener(OnResetClicked);
         hmiCloseButton?.onClick.AddListener(() => interactor?.CloseInspection());
 
         if (director != null)
-        {
-            director.OnAlertChanged += msg => { if (alertBannerText != null && statusPillBackground == null) alertBannerText.text = msg; };
             director.OnScenarioEnded += ShowDebrief;
-        }
 
         hmiPanel?.SetActive(false);
         debriefPanel?.SetActive(false);
@@ -89,13 +85,19 @@ public class PlantHUD : MonoBehaviour
         ApplyGuideVisibility();
     }
 
+    private void OnDestroy()
+    {
+        if (director != null)
+            director.OnScenarioEnded -= ShowDebrief;
+    }
+
     private void Update()
     {
         if (director != null && (director.Phase == ScenarioPhase.RunningNormal || director.Phase == ScenarioPhase.FaultActive))
         {
             if (Input.GetKeyDown(KeyCode.H))
             {
-                isGuideVisible = !isGuideVisible;
+                showGuide = !showGuide;
                 ApplyGuideVisibility();
             }
         }
@@ -113,14 +115,14 @@ public class PlantHUD : MonoBehaviour
             }
         }
 
-        UpdateStatusPill();
-        UpdateProcessFlowStrip();
-        UpdateObjectiveCard();
-        UpdateInteractionPrompt();
-        if (currentHMINode != null) RefreshHMITelemetry();
+        UpdateStatus();
+        UpdateProcessFlow();
+        UpdateTaskBox();
+        UpdatePrompt();
+        if (currentNode != null) RefreshHMI();
     }
 
-    private void OnStartShiftClicked()
+    private void StartShift()
     {
         startOverlayPanel?.SetActive(false);
         debriefPanel?.SetActive(false);
@@ -137,15 +139,15 @@ public class PlantHUD : MonoBehaviour
 
     public void ShowHMIPanel(EquipmentNode node)
     {
-        currentHMINode = node;
+        currentNode = node;
         if (hmiFeedbackText != null) hmiFeedbackText.text = string.Empty;
         hmiPanel?.SetActive(true);
-        RefreshHMITelemetry();
+        RefreshHMI();
     }
 
     public void HideHMIPanel()
     {
-        currentHMINode = null;
+        currentNode = null;
         hmiPanel?.SetActive(false);
     }
 
@@ -155,7 +157,7 @@ public class PlantHUD : MonoBehaviour
         toastFeedbackText.text = message;
         toastFeedbackText.color = isWarning ? new Color(1f, 0.88f, 0.88f, 1f) : new Color(0.94f, 0.94f, 0.94f, 1f);
         if (toastBackgroundImage != null)
-            toastBackgroundImage.color = isWarning ? ColorToastWarn : ColorHudDark;
+            toastBackgroundImage.color = isWarning ? ToastWarn : HudDark;
 
         toastTimer = duration;
         toastFeedbackContainer?.SetActive(!string.IsNullOrEmpty(message));
@@ -163,71 +165,64 @@ public class PlantHUD : MonoBehaviour
 
     private void ApplyGuideVisibility()
     {
-        if (objectivePanel != null) objectivePanel.SetActive(isGuideVisible);
-        if (guideHiddenBadge != null) guideHiddenBadge.SetActive(!isGuideVisible);
+        if (objectivePanel != null) objectivePanel.SetActive(showGuide);
+        if (guideHiddenBadge != null) guideHiddenBadge.SetActive(!showGuide);
     }
 
-    private void UpdateStatusPill()
+    private void UpdateStatus()
     {
         if (director == null || alertBannerText == null) return;
 
-        ConveyorNode conv = director.Conveyor;
-        bool jammed = conv != null && conv.IsJammed;
+        bool jammed = director.Conveyor != null && director.Conveyor.IsJammed;
 
         if (director.Phase == ScenarioPhase.FaultActive && jammed)
         {
             alertBannerText.text = "ALARM: Conveyor Jammed";
             alertBannerText.color = Color.white;
             if (statusPillBackground != null)
-            {
-                float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 5.5f);
-                statusPillBackground.color = Color.Lerp(ColorAlarmDark, ColorAlarmPulse, pulse);
-            }
+                statusPillBackground.color = Color.Lerp(AlarmDark, AlarmPulse, 0.5f + 0.5f * Mathf.Sin(Time.time * 5.5f));
+            return;
         }
-        else if (director.Phase == ScenarioPhase.FaultActive)
+
+        if (statusPillBackground != null)
+            statusPillBackground.color = director.Phase == ScenarioPhase.FailedOverflow ? AlarmPulse : HudDark;
+
+        switch (director.Phase)
         {
-            alertBannerText.text = "Status: Recovering";
-            alertBannerText.color = new Color32(242, 193, 78, 255);
-            if (statusPillBackground != null) statusPillBackground.color = ColorHudDark;
-        }
-        else if (director.Phase == ScenarioPhase.RunningNormal)
-        {
-            alertBannerText.text = "Status: Running";
-            alertBannerText.color = new Color32(240, 240, 240, 255);
-            if (statusPillBackground != null) statusPillBackground.color = ColorHudDark;
-        }
-        else if (director.Phase == ScenarioPhase.Completed)
-        {
-            alertBannerText.text = "Status: Plant Restored";
-            alertBannerText.color = new Color32(120, 216, 143, 255);
-            if (statusPillBackground != null) statusPillBackground.color = ColorHudDark;
-        }
-        else if (director.Phase == ScenarioPhase.FailedOverflow)
-        {
-            alertBannerText.text = "ALARM: Crusher Overflow";
-            alertBannerText.color = Color.white;
-            if (statusPillBackground != null) statusPillBackground.color = ColorAlarmPulse;
-        }
-        else
-        {
-            alertBannerText.text = "Status: Standby";
-            alertBannerText.color = new Color32(200, 200, 200, 255);
-            if (statusPillBackground != null) statusPillBackground.color = ColorHudDark;
+            case ScenarioPhase.FaultActive:
+                alertBannerText.text = "Status: Recovering";
+                alertBannerText.color = new Color32(242, 193, 78, 255);
+                break;
+            case ScenarioPhase.RunningNormal:
+                alertBannerText.text = "Status: Running";
+                alertBannerText.color = new Color32(240, 240, 240, 255);
+                break;
+            case ScenarioPhase.Completed:
+                alertBannerText.text = "Status: Plant Restored";
+                alertBannerText.color = new Color32(120, 216, 143, 255);
+                break;
+            case ScenarioPhase.FailedOverflow:
+                alertBannerText.text = "ALARM: Crusher Overflow";
+                alertBannerText.color = Color.white;
+                break;
+            default:
+                alertBannerText.text = "Status: Standby";
+                alertBannerText.color = new Color32(200, 200, 200, 255);
+                break;
         }
     }
 
-    private void UpdateProcessFlowStrip()
+    private void UpdateProcessFlow()
     {
         if (director == null || processFlowText == null) return;
 
-        string feederChunk = FormatFlowNode(director.Feeder, "Feeder");
-        string crusherChunk = FormatFlowNode(director.Crusher, "Crusher");
-        string conveyorChunk = FormatFlowNode(director.Conveyor, "Conveyor");
-
-        processFlowText.text = $"{feederChunk}  <color={HexMuted}>></color>  {crusherChunk}  <color={HexMuted}>></color>  {conveyorChunk}";
+        string f = FlowName(director.Feeder, "Feeder");
+        string c = FlowName(director.Crusher, "Crusher");
+        string v = FlowName(director.Conveyor, "Conveyor");
+        processFlowText.text = $"{f}  <color={Muted}>></color>  {c}  <color={Muted}>></color>  {v}";
     }
 
-    private void UpdateObjectiveCard()
+    private void UpdateTaskBox()
     {
         if (director == null || objectiveHeaderText == null || objectiveBodyText == null) return;
 
@@ -237,34 +232,33 @@ public class PlantHUD : MonoBehaviour
 
         bool feederStopped = feeder == null || !feeder.IsActive;
         bool crusherStopped = crusher == null || !crusher.IsActive;
-        bool conveyorJammed = conveyor != null && conveyor.IsJammed;
+        bool jammed = conveyor != null && conveyor.IsJammed;
         bool conveyorRunning = conveyor != null && conveyor.State == EquipmentState.Running;
         bool crusherRunning = crusher != null && crusher.State == EquipmentState.Running;
         bool feederRunning = feeder != null && feeder.State == EquipmentState.Running;
+        bool twoLines = false;
 
-        bool hasSecondLine = false;
-
-        if (director.Phase == ScenarioPhase.FaultActive && conveyorJammed && (!feederStopped || !crusherStopped))
+        if (director.Phase == ScenarioPhase.FaultActive && jammed && (!feederStopped || !crusherStopped))
         {
-            objectiveHeaderText.text = $"<color={HexRed}>1/4 Stop upstream</color>";
-            objectiveBodyText.text = $"{FormatCheck(feederStopped)} Feeder   {FormatCheck(crusherStopped)} Crusher";
-            hasSecondLine = true;
+            objectiveHeaderText.text = $"<color={Red}>1/4 Stop upstream</color>";
+            objectiveBodyText.text = $"{Check(feederStopped)} Feeder   {Check(crusherStopped)} Crusher";
+            twoLines = true;
         }
-        else if (director.Phase == ScenarioPhase.FaultActive && conveyorJammed)
+        else if (director.Phase == ScenarioPhase.FaultActive && jammed)
         {
-            objectiveHeaderText.text = $"<color={HexAmber}>2/4 Clear jam at Conveyor [F]</color>";
+            objectiveHeaderText.text = $"<color={Amber}>2/4 Clear jam at Conveyor [F]</color>";
             objectiveBodyText.text = string.Empty;
         }
         else if (director.Phase == ScenarioPhase.FaultActive && !conveyorRunning)
         {
-            objectiveHeaderText.text = $"<color={HexAmber}>3/4 Reset & start Conveyor [E]</color>";
+            objectiveHeaderText.text = $"<color={Amber}>3/4 Reset & start Conveyor [E]</color>";
             objectiveBodyText.text = string.Empty;
         }
         else if (director.Phase == ScenarioPhase.FaultActive)
         {
             objectiveHeaderText.text = "4/4 Restart in order";
-            objectiveBodyText.text = $"{FormatCheck(crusherRunning)} Crusher   {FormatCheck(feederRunning)} Feeder";
-            hasSecondLine = true;
+            objectiveBodyText.text = $"{Check(crusherRunning)} Crusher   {Check(feederRunning)} Feeder";
+            twoLines = true;
         }
         else
         {
@@ -272,12 +266,12 @@ public class PlantHUD : MonoBehaviour
             objectiveBodyText.text = string.Empty;
         }
 
-        objectiveBodyText.gameObject.SetActive(hasSecondLine);
-        if (objectivePanel != null && objectivePanel.TryGetComponent(out RectTransform objRt))
-            objRt.sizeDelta = new Vector2(objRt.sizeDelta.x, hasSecondLine ? 72f : 44f);
+        objectiveBodyText.gameObject.SetActive(twoLines);
+        if (objectivePanel != null && objectivePanel.TryGetComponent(out RectTransform rt))
+            rt.sizeDelta = new Vector2(rt.sizeDelta.x, twoLines ? 72f : 44f);
     }
 
-    private void UpdateInteractionPrompt()
+    private void UpdatePrompt()
     {
         if (interactionPromptText == null || interactor == null) return;
 
@@ -289,87 +283,79 @@ public class PlantHUD : MonoBehaviour
         }
 
         EquipmentNode target = interactor.NearestEquipment;
-        string stateLabel = FormatStateLabel(target.State);
-        string stateHex = GetStateHex(target.State);
+        string prompt = $"[E] Check {target.EquipmentName} (<color={StateHex(target.State)}>{StateLabel(target.State)}</color>)";
 
-        string prompt = $"[E] Check {target.EquipmentName} (<color={stateHex}>{stateLabel}</color>)";
         if (target is ConveyorNode conv && conv.IsJammed)
         {
-            if (conv.AreUpstreamMachinesStopped)
-                prompt += $"  |  <color={HexGreen}>[F] Clear Jam</color>";
-            else
-                prompt += $"  |  <color={HexRed}>Stop Feeder & Crusher before clearing jam</color>";
+            prompt += conv.AreUpstreamMachinesStopped
+                ? $"  |  <color={Green}>[F] Clear Jam</color>"
+                : $"  |  <color={Red}>Stop Feeder & Crusher before clearing jam</color>";
         }
 
         interactionPromptText.text = prompt;
         interactionPromptContainer?.SetActive(true);
     }
 
-    private void RefreshHMITelemetry()
+    private void RefreshHMI()
     {
-        EquipmentTelemetry t = currentHMINode.GetTelemetry();
+        EquipmentTelemetry t = currentNode.GetTelemetry();
         if (hmiTitleText != null) hmiTitleText.text = t.EquipmentName;
+        if (hmiStateText != null) hmiStateText.text = $"State: <color={StateHex(t.State)}>{StateLabel(t.State)}</color>";
+        if (hmiTelemetryText == null) return;
 
-        string stateLabel = FormatStateLabel(t.State);
-        string stateHex = GetStateHex(t.State);
-        if (hmiStateText != null)
-            hmiStateText.text = $"State: <color={stateHex}>{stateLabel}</color>";
+        sb.Clear();
+        string primaryHex = currentNode is CrusherNode crusher
+            ? (crusher.ChuteLevelPct >= 85f ? Red : (crusher.ChuteLevelPct >= 60f ? Amber : White))
+            : (t.State == EquipmentState.Faulted ? Red : White);
+        string ampsHex = AmpsHex(t.Type, t.MotorAmps);
+        string tempHex = t.MotorTempC >= 80f ? Red : (t.MotorTempC >= 65f ? Amber : White);
 
-        if (hmiTelemetryText != null)
+        if (t.Type == EquipmentType.Conveyor)
         {
-            sb.Clear();
-
-            string primaryHex = GetPrimaryMetricHex(currentHMINode, t);
-            string ampsHex = GetAmpsHex(t.Type, t.MotorAmps);
-            string tempHex = t.MotorTempC >= 80f ? HexRed : (t.MotorTempC >= 65f ? HexAmber : HexWhite);
-
-            if (t.Type == EquipmentType.Conveyor)
-            {
-                bool isJammed = (currentHMINode is ConveyorNode conv && conv.IsJammed) || t.SecondaryValue == "JAMMED";
-                AppendTelemetryRow(sb, "Belt Speed", t.PrimaryValue, primaryHex);
-                AppendTelemetryRow(sb, "Current", $"{t.MotorAmps:F1} A", ampsHex);
-                AppendTelemetryRow(sb, "Belt", isJammed ? "Jammed" : "Clear", isJammed ? HexRed : HexWhite);
-            }
-            else
-            {
-                AppendTelemetryRow(sb, t.PrimaryLabel, t.PrimaryValue, primaryHex);
-                AppendTelemetryRow(sb, "Current", $"{t.MotorAmps:F1} A", ampsHex);
-                AppendTelemetryRow(sb, "Temp", $"{t.MotorTempC:F1} °C", tempHex);
-            }
-
-            if (!string.IsNullOrEmpty(t.FaultReason))
-                AppendTelemetryRow(sb, "Fault", t.FaultReason, HexRed);
-
-            hmiTelemetryText.text = sb.ToString();
+            bool jammed = (currentNode is ConveyorNode conv && conv.IsJammed) || t.SecondaryValue == "JAMMED";
+            AddRow("Belt Speed", t.PrimaryValue, primaryHex);
+            AddRow("Current", $"{t.MotorAmps:F1} A", ampsHex);
+            AddRow("Belt", jammed ? "Jammed" : "Clear", jammed ? Red : White);
         }
+        else
+        {
+            AddRow(t.PrimaryLabel, t.PrimaryValue, primaryHex);
+            AddRow("Current", $"{t.MotorAmps:F1} A", ampsHex);
+            AddRow("Temp", $"{t.MotorTempC:F1} °C", tempHex);
+        }
+
+        if (!string.IsNullOrEmpty(t.FaultReason))
+            AddRow("Fault", t.FaultReason, Red);
+
+        hmiTelemetryText.text = sb.ToString();
     }
 
-    private void OnHMIStart()
+    private void OnStartClicked()
     {
-        if (currentHMINode == null) return;
-        bool ok = currentHMINode.RequestStart(out string feedback);
-        SetHmiFeedback(feedback, ok);
+        if (currentNode == null) return;
+        bool ok = currentNode.RequestStart(out string msg);
+        SetFeedback(msg, ok);
     }
 
-    private void OnHMIStop()
+    private void OnStopClicked()
     {
-        if (currentHMINode == null) return;
-        bool ok = currentHMINode.RequestStop(out string feedback);
-        SetHmiFeedback(feedback, ok);
+        if (currentNode == null) return;
+        bool ok = currentNode.RequestStop(out string msg);
+        SetFeedback(msg, ok);
     }
 
-    private void OnHMIResetFault()
+    private void OnResetClicked()
     {
-        if (currentHMINode == null) return;
-        bool ok = currentHMINode.RequestFaultReset(out string feedback);
-        SetHmiFeedback(feedback, ok);
+        if (currentNode == null) return;
+        bool ok = currentNode.RequestFaultReset(out string msg);
+        SetFeedback(msg, ok);
     }
 
-    private void SetHmiFeedback(string feedback, bool success)
+    private void SetFeedback(string message, bool ok)
     {
         if (hmiFeedbackText == null) return;
-        hmiFeedbackText.text = feedback;
-        hmiFeedbackText.color = success ? new Color32(230, 230, 230, 255) : new Color32(242, 193, 78, 255);
+        hmiFeedbackText.text = message;
+        hmiFeedbackText.color = ok ? new Color32(230, 230, 230, 255) : new Color32(242, 193, 78, 255);
     }
 
     private void ShowDebrief(ScenarioScorecard card)
@@ -380,96 +366,71 @@ public class PlantHUD : MonoBehaviour
 
         if (debriefHeadlineText != null)
         {
-            string cleanHeadline = card.Passed ? "Shift Complete: Plant Restored" : "Shift Failed: Crusher Overflow";
-            debriefHeadlineText.text = cleanHeadline;
+            debriefHeadlineText.text = card.Passed ? "Shift Complete: Plant Restored" : "Shift Failed: Crusher Overflow";
             debriefHeadlineText.color = card.Passed ? new Color32(120, 216, 143, 255) : new Color32(240, 100, 100, 255);
         }
 
         if (debriefBodyText != null)
         {
             sb.Clear();
-            string detectStr = card.DetectionSeconds >= 0f ? $"{card.DetectionSeconds:F1}s" : "Not inspected";
-            sb.AppendLine($"<color={HexLabel}>Detection Time:</color> {detectStr}");
-            sb.AppendLine($"<color={HexLabel}>Upstream Stopped Before Overflow:</color> {PassFailTag(card.IsolatedUpstreamInTime)}");
-            sb.AppendLine($"<color={HexLabel}>Safe Jam Clearance:</color> {PassFailTag(card.SafeClearance)} (Unsafe attempts: {card.UnsafeAttempts})");
-            sb.Append($"<color={HexLabel}>Restart Order:</color> {PassFailTag(card.ProperRestartSequence)} (Interlock blocks: {card.InterlockViolations})");
-
+            string detect = card.DetectionSeconds >= 0f ? $"{card.DetectionSeconds:F1}s" : "Not inspected";
+            sb.AppendLine($"<color={Label}>Detection Time:</color> {detect}");
+            sb.AppendLine($"<color={Label}>Upstream Stopped Before Overflow:</color> {PassFail(card.IsolatedUpstreamInTime)}");
+            sb.AppendLine($"<color={Label}>Safe Jam Clearance:</color> {PassFail(card.SafeClearance)} (Unsafe attempts: {card.UnsafeAttempts})");
+            sb.Append($"<color={Label}>Restart Order:</color> {PassFail(card.ProperRestartSequence)} (Interlock blocks: {card.InterlockViolations})");
             debriefBodyText.text = sb.ToString();
         }
 
         debriefPanel?.SetActive(true);
     }
 
-    private static void AppendTelemetryRow(StringBuilder builder, string label, string value, string valueHex)
+    private void AddRow(string label, string value, string valueHex)
     {
-        string paddedLabel = (label + ":").PadRight(13);
-        builder.Append("<mspace=0.56em><color=");
-        builder.Append(HexLabel);
-        builder.Append('>');
-        builder.Append(paddedLabel);
-        builder.Append("</color></mspace> <color=");
-        builder.Append(valueHex);
-        builder.Append('>');
-        builder.Append(value);
-        builder.AppendLine("</color>");
+        sb.Append("<mspace=0.56em><color=");
+        sb.Append(Label);
+        sb.Append('>');
+        sb.Append((label + ":").PadRight(13));
+        sb.Append("</color></mspace> <color=");
+        sb.Append(valueHex);
+        sb.Append('>');
+        sb.Append(value);
+        sb.AppendLine("</color>");
     }
 
-    private static string FormatFlowNode(EquipmentNode node, string fallbackName)
+    private static string FlowName(EquipmentNode node, string fallback)
     {
-        string name = node != null ? node.EquipmentName : fallbackName;
+        string name = node != null ? node.EquipmentName : fallback;
         EquipmentState state = node != null ? node.State : EquipmentState.Stopped;
-        string hex = GetStateHex(state);
-        return $"<color={hex}>{name}</color>";
+        return $"<color={StateHex(state)}>{name}</color>";
     }
 
-    private static string FormatCheck(bool done)
-    {
-        return done ? $"<color={HexGreen}>[x]</color>" : $"<color={HexWhite}>[ ]</color>";
-    }
+    private static string Check(bool done) => done ? $"<color={Green}>[x]</color>" : $"<color={White}>[ ]</color>";
+    private static string PassFail(bool ok) => ok ? $"<color={Green}>PASS</color>" : $"<color={Red}>FAIL</color>";
 
-    private static string PassFailTag(bool passed)
+    private static string StateLabel(EquipmentState state) => state switch
     {
-        return passed ? $"<color={HexGreen}>PASS</color>" : $"<color={HexRed}>FAIL</color>";
-    }
+        EquipmentState.Running  => "Running",
+        EquipmentState.Starting => "Starting",
+        EquipmentState.Faulted  => "Fault",
+        _                       => "Stopped"
+    };
 
-    private static string FormatStateLabel(EquipmentState state)
+    private static string StateHex(EquipmentState state) => state switch
     {
-        return state switch
-        {
-            EquipmentState.Running  => "Running",
-            EquipmentState.Starting => "Starting",
-            EquipmentState.Faulted  => "Fault",
-            _                       => "Stopped"
-        };
-    }
+        EquipmentState.Running  => Green,
+        EquipmentState.Starting => Amber,
+        EquipmentState.Faulted  => Red,
+        _                       => Muted
+    };
 
-    private static string GetStateHex(EquipmentState state)
+    private static string AmpsHex(EquipmentType type, float amps)
     {
-        return state switch
-        {
-            EquipmentState.Running  => HexGreen,
-            EquipmentState.Starting => HexAmber,
-            EquipmentState.Faulted  => HexRed,
-            _                       => HexMuted
-        };
-    }
-
-    private static string GetPrimaryMetricHex(EquipmentNode node, EquipmentTelemetry t)
-    {
-        if (node is CrusherNode crusher)
-            return crusher.ChuteLevelPct >= 85f ? HexRed : (crusher.ChuteLevelPct >= 60f ? HexAmber : HexWhite);
-
-        return t.State == EquipmentState.Faulted ? HexRed : HexWhite;
-    }
-
-    private static string GetAmpsHex(EquipmentType type, float amps)
-    {
-        if (amps <= 0.5f) return HexMuted;
+        if (amps <= 0.5f) return Muted;
         return type switch
         {
-            EquipmentType.Crusher  => amps >= 95f ? HexRed : (amps >= 78f ? HexAmber : HexWhite),
-            EquipmentType.Conveyor => amps >= 65f ? HexRed : (amps >= 42f ? HexAmber : HexWhite),
-            _                      => amps >= 30f ? HexRed : (amps >= 23f ? HexAmber : HexWhite)
+            EquipmentType.Crusher  => amps >= 95f ? Red : (amps >= 78f ? Amber : White),
+            EquipmentType.Conveyor => amps >= 65f ? Red : (amps >= 42f ? Amber : White),
+            _                      => amps >= 30f ? Red : (amps >= 23f ? Amber : White)
         };
     }
 }

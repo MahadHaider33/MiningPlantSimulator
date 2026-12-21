@@ -1,25 +1,20 @@
 using TMPro;
 using UnityEngine;
 
-/// <summary>
-/// Drives the glowing status screen on a physical waist-high local HMI pedestal.
-/// Reflects the linked EquipmentNode's live state using URP HDR emission:
-/// Cyan (Stopped/Standby), Amber (Starting), Green (Running), Red strobe (Faulted).
-/// </summary>
 public class LocalHmiScreenFX : MonoBehaviour
 {
-    [Header("Equipment & Screen Targets")]
+    [Header("Targets")]
     [SerializeField] private EquipmentNode targetEquipment;
     [SerializeField] private Renderer screenRenderer;
     [SerializeField] private TMP_Text statusReadoutText;
 
-    [Header("State Screen Colors")]
+    [Header("Colors")]
     [SerializeField] private Color stoppedCyanColor = new Color(0.10f, 0.72f, 0.88f);
     [SerializeField] private Color startingAmberColor = new Color(1.00f, 0.70f, 0.10f);
     [SerializeField] private Color runningGreenColor = new Color(0.14f, 0.88f, 0.36f);
     [SerializeField] private Color faultedRedColor = new Color(0.98f, 0.14f, 0.14f);
 
-    [Header("URP HDR Emission Intensities")]
+    [Header("Emission")]
     [SerializeField] private float stoppedEmission = 0.95f;
     [SerializeField] private float startingEmission = 1.45f;
     [SerializeField] private float runningEmission = 1.45f;
@@ -29,8 +24,8 @@ public class LocalHmiScreenFX : MonoBehaviour
     private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
     private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
 
-    private Material screenMatInstance;
-    private EquipmentState lastAppliedState = (EquipmentState)(-1);
+    private Material screenMat;
+    private EquipmentState lastState = (EquipmentState)(-1);
     private float pulseTimer;
 
     private void Awake()
@@ -40,32 +35,32 @@ public class LocalHmiScreenFX : MonoBehaviour
 
         if (screenRenderer != null)
         {
-            screenMatInstance = screenRenderer.material;
-            screenMatInstance.EnableKeyword("_EMISSION");
-            screenMatInstance.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeIndirectEmission;
+            screenMat = screenRenderer.material;
+            screenMat.EnableKeyword("_EMISSION");
+            screenMat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeIndirectEmission;
         }
     }
 
     private void OnEnable()
     {
         if (targetEquipment != null)
-            targetEquipment.OnStateChanged += HandleEquipmentStateChanged;
+            targetEquipment.OnStateChanged += OnEquipmentStateChanged;
 
-        RefreshVisuals(forceImmediate: true);
+        RefreshVisuals();
     }
 
     private void OnDisable()
     {
         if (targetEquipment != null)
-            targetEquipment.OnStateChanged -= HandleEquipmentStateChanged;
+            targetEquipment.OnStateChanged -= OnEquipmentStateChanged;
     }
 
     private void OnDestroy()
     {
-        if (screenMatInstance != null)
+        if (screenMat != null)
         {
-            Destroy(screenMatInstance);
-            screenMatInstance = null;
+            Destroy(screenMat);
+            screenMat = null;
         }
     }
 
@@ -74,114 +69,90 @@ public class LocalHmiScreenFX : MonoBehaviour
         if (targetEquipment == null) return;
 
         EquipmentState state = targetEquipment.State;
-        if (state != lastAppliedState)
+        if (state != lastState)
         {
-            RefreshVisuals(forceImmediate: true);
+            RefreshVisuals();
             return;
         }
 
         if (state == EquipmentState.Faulted)
         {
             pulseTimer = (pulseTimer + Time.deltaTime) % 1.0f;
-            bool isFlash = (pulseTimer >= 0.00f && pulseTimer <= 0.16f) ||
-                           (pulseTimer >= 0.26f && pulseTimer <= 0.42f);
-            float intensity = isFlash ? faultPeakEmission : faultLowEmission;
-            ApplyScreenColor(faultedRedColor, intensity);
+            bool flash = (pulseTimer <= 0.16f) || (pulseTimer >= 0.26f && pulseTimer <= 0.42f);
+            SetScreenColor(faultedRedColor, flash ? faultPeakEmission : faultLowEmission);
             if (statusReadoutText != null)
-                statusReadoutText.color = isFlash ? new Color(0.06f, 0.06f, 0.08f, 1f) : Color.white;
+                statusReadoutText.color = flash ? new Color(0.06f, 0.06f, 0.08f, 1f) : Color.white;
         }
         else if (state == EquipmentState.Starting)
         {
             pulseTimer += Time.deltaTime;
             float wave = 0.5f + 0.5f * Mathf.Sin(pulseTimer * 6.0f);
-            float intensity = Mathf.Lerp(startingEmission * 0.7f, startingEmission * 1.25f, wave);
-            ApplyScreenColor(startingAmberColor, intensity);
+            SetScreenColor(startingAmberColor, Mathf.Lerp(startingEmission * 0.7f, startingEmission * 1.25f, wave));
         }
     }
 
-    public void Configure(EquipmentNode equipment, Renderer targetRenderer, TMP_Text readoutText = null)
+    private void OnEquipmentStateChanged(EquipmentNode node, EquipmentState prev, EquipmentState next)
     {
-        if (targetEquipment != null && isActiveAndEnabled)
-            targetEquipment.OnStateChanged -= HandleEquipmentStateChanged;
-
-        targetEquipment = equipment;
-        if (targetRenderer != null)
-            screenRenderer = targetRenderer;
-        if (readoutText != null)
-            statusReadoutText = readoutText;
-
-        if (targetEquipment != null && isActiveAndEnabled)
-            targetEquipment.OnStateChanged += HandleEquipmentStateChanged;
-
-        RefreshVisuals(forceImmediate: true);
+        RefreshVisuals();
     }
 
-    private void HandleEquipmentStateChanged(EquipmentNode node, EquipmentState previous, EquipmentState next)
-    {
-        RefreshVisuals(forceImmediate: true);
-    }
-
-    private void RefreshVisuals(bool forceImmediate)
+    private void RefreshVisuals()
     {
         EquipmentState state = targetEquipment != null ? targetEquipment.State : EquipmentState.Stopped;
-        if (!forceImmediate && state == lastAppliedState) return;
-
-        lastAppliedState = state;
+        lastState = state;
         pulseTimer = 0f;
 
         Color color;
         float emission;
-        string statusLabel;
+        string label;
 
         switch (state)
         {
             case EquipmentState.Running:
                 color = runningGreenColor;
                 emission = runningEmission;
-                statusLabel = "RUNNING";
+                label = "RUNNING";
                 break;
             case EquipmentState.Starting:
                 color = startingAmberColor;
                 emission = startingEmission;
-                statusLabel = "STARTING";
+                label = "STARTING";
                 break;
             case EquipmentState.Faulted:
                 color = faultedRedColor;
                 emission = faultPeakEmission;
-                statusLabel = "FAULT";
+                label = "FAULT";
                 break;
             default:
                 color = stoppedCyanColor;
                 emission = stoppedEmission;
-                statusLabel = "STOPPED";
+                label = "STOPPED";
                 break;
         }
 
-        ApplyScreenColor(color, emission);
+        SetScreenColor(color, emission);
 
         if (statusReadoutText != null)
         {
-            statusReadoutText.text = statusLabel;
-            statusReadoutText.color = state == EquipmentState.Stopped
-                ? Color.white
-                : new Color(0.06f, 0.08f, 0.10f, 1f);
+            statusReadoutText.text = label;
+            statusReadoutText.color = state == EquipmentState.Stopped ? Color.white : new Color(0.06f, 0.08f, 0.10f, 1f);
         }
     }
 
-    private void ApplyScreenColor(Color color, float emissionMultiplier)
+    private void SetScreenColor(Color color, float emissionMultiplier)
     {
-        if (screenMatInstance == null) return;
+        if (screenMat == null) return;
 
-        screenMatInstance.EnableKeyword("_EMISSION");
-        Color darkenedAlbedo = color * 0.35f;
-        darkenedAlbedo.a = 1f;
+        screenMat.EnableKeyword("_EMISSION");
+        Color albedo = color * 0.35f;
+        albedo.a = 1f;
 
-        if (screenMatInstance.HasProperty(BaseColorId))
-            screenMatInstance.SetColor(BaseColorId, darkenedAlbedo);
+        if (screenMat.HasProperty(BaseColorId))
+            screenMat.SetColor(BaseColorId, albedo);
         else
-            screenMatInstance.color = darkenedAlbedo;
+            screenMat.color = albedo;
 
-        if (screenMatInstance.HasProperty(EmissionColorId))
-            screenMatInstance.SetColor(EmissionColorId, color * emissionMultiplier);
+        if (screenMat.HasProperty(EmissionColorId))
+            screenMat.SetColor(EmissionColorId, color * emissionMultiplier);
     }
 }

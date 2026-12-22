@@ -71,8 +71,19 @@ public class PlantHUD : MonoBehaviour
     private const string Amber = "#F2C14E";
     private const string Red = "#F06464";
 
-    private const string Module1Desc = "A blockage jams the Conveyor. Stop Feeder and Crusher first, press [F] at the Conveyor to clear it, then reset and restart Conveyor > Crusher > Feeder.";
-    private const string Module2Desc = "The Crusher motor overheats and trips. Stop the Feeder, leave the Conveyor running until Crusher cools below 65 C, then reset and restart Crusher > Feeder.";
+    private const string Module1Desc =
+        "Scenario: An ore blockage jams the Conveyor and risks overflowing the Crusher.\n\n" +
+        "To solve this problem:\n" +
+        "1. Stop Feeder and Crusher.\n" +
+        "2. Press [F] at the Conveyor to clear the jam.\n" +
+        "3. Reset and restart Conveyor > Crusher > Feeder.";
+
+    private const string Module2Desc =
+        "Scenario: The Crusher motor overheats and trips offline.\n\n" +
+        "To solve this problem:\n" +
+        "1. Stop Feeder (leave Conveyor running).\n" +
+        "2. Wait until Crusher cools below 65 C.\n" +
+        "3. Reset and restart Crusher > Feeder.";
 
     private TrainingModule selectedModule = TrainingModule.ConveyorJam;
     private EquipmentNode currentNode;

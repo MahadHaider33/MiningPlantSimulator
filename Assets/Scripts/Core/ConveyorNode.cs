@@ -89,6 +89,15 @@ public class ConveyorNode : EquipmentNode
         base.InitializeRunning();
     }
 
+    public override void ResetToStopped()
+    {
+        IsJammed = false;
+        BeltSpeedMs = 0f;
+        if (jamVisual != null) jamVisual.SetActive(false);
+        if (alarmAudio != null) alarmAudio.Stop();
+        base.ResetToStopped();
+    }
+
     public void TriggerJam(string reason = "Discharge Chute Blockage")
     {
         if (IsJammed) return;

@@ -19,14 +19,31 @@ public class PlayerInteractor : MonoBehaviour
 
     private void Update()
     {
-        if (Input.GetKeyDown(KeyCode.J) && plantDirector != null)
-            plantDirector.TriggerFaultNow();
+        if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            if (IsInspecting)
+            {
+                CloseInspection();
+                return;
+            }
+
+            bool activeSession = plantDirector != null &&
+                (plantDirector.Phase == ScenarioPhase.RunningNormal || plantDirector.Phase == ScenarioPhase.FaultActive);
+            if (plantHUD != null && (plantHUD.IsSessionMenuOpen || activeSession))
+            {
+                plantHUD.ToggleSessionMenu();
+                return;
+            }
+        }
+
+        if (Input.GetKeyDown(KeyCode.J) && plantDirector != null && (plantHUD == null || !plantHUD.IsSessionMenuOpen))
+            plantDirector.TriggerActiveFault();
 
         if (!gameplayInputEnabled) return;
 
         if (IsInspecting)
         {
-            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.E))
+            if (Input.GetKeyDown(KeyCode.E))
                 CloseInspection();
             return;
         }

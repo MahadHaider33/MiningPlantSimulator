@@ -1,15 +1,18 @@
 using System;
 using UnityEngine;
 
+public enum TrainingModule { ConveyorJam, CrusherOverheat }
 public enum ScenarioPhase { PreShift, RunningNormal, FaultActive, Completed, FailedOverflow }
 
 public struct ScenarioScorecard
 {
+    public TrainingModule Module;
     public bool Passed;
     public string Headline;
     public float DetectionSeconds;
     public bool IsolatedUpstreamInTime;
     public bool SafeClearance;
+    public bool KeptConveyorRunning;
     public bool ProperRestartSequence;
     public int InterlockViolations;
     public int UnsafeAttempts;
@@ -28,6 +31,7 @@ public class PlantDirector : MonoBehaviour
     public FeederNode Feeder => feeder;
     public CrusherNode Crusher => crusher;
     public ConveyorNode Conveyor => conveyor;
+    public TrainingModule ActiveModule { get; private set; } = TrainingModule.ConveyorJam;
     public ScenarioPhase Phase { get; private set; } = ScenarioPhase.PreShift;
     public float ShiftElapsedSeconds { get; private set; }
 
@@ -35,7 +39,8 @@ public class PlantDirector : MonoBehaviour
 
     private float faultStartTime = -1f;
     private float firstInspectAfterFaultTime = -1f;
-    private bool jamWasCleared;
+    private bool faultResolved;
+    private bool keptConveyorRunning;
     private int interlockViolations;
     private int unsafeAttempts;
 
@@ -46,6 +51,8 @@ public class PlantDirector : MonoBehaviour
         {
             crusher.OnInterlockBlocked += HandleInterlockBlocked;
             crusher.OnChuteOverflow += HandleChuteOverflow;
+            crusher.OnPrematureResetAttempt += HandlePrematureResetAttempt;
+            crusher.OnFaultReset += HandleCrusherFaultReset;
         }
         if (conveyor != null)
         {
@@ -62,6 +69,8 @@ public class PlantDirector : MonoBehaviour
         {
             crusher.OnInterlockBlocked -= HandleInterlockBlocked;
             crusher.OnChuteOverflow -= HandleChuteOverflow;
+            crusher.OnPrematureResetAttempt -= HandlePrematureResetAttempt;
+            crusher.OnFaultReset -= HandleCrusherFaultReset;
         }
         if (conveyor != null)
         {
@@ -79,25 +88,34 @@ public class PlantDirector : MonoBehaviour
         ShiftElapsedSeconds += Time.deltaTime;
 
         if (Phase == ScenarioPhase.RunningNormal && ShiftElapsedSeconds >= faultTriggerDelaySeconds)
-            TriggerFaultNow();
+            TriggerActiveFault();
 
-        if (Phase == ScenarioPhase.FaultActive && jamWasCleared &&
+        if (Phase == ScenarioPhase.FaultActive && ActiveModule == TrainingModule.CrusherOverheat &&
+            crusher != null && crusher.IsOverheated &&
+            conveyor != null && conveyor.State != EquipmentState.Running)
+        {
+            keptConveyorRunning = false;
+        }
+
+        if (Phase == ScenarioPhase.FaultActive && faultResolved &&
             conveyor != null && conveyor.State == EquipmentState.Running &&
             crusher != null && crusher.State == EquipmentState.Running &&
             feeder != null && feeder.State == EquipmentState.Running)
         {
-            CompleteScenario(true, "Shift Complete: Plant Restored");
+            CompleteScenario(true, "Session Complete: Plant Restored");
         }
     }
 
     public void StartShift()
     {
-        ShiftElapsedSeconds = 0f;
-        faultStartTime = -1f;
-        firstInspectAfterFaultTime = -1f;
-        jamWasCleared = false;
-        interlockViolations = 0;
-        unsafeAttempts = 0;
+        BeginSession(ActiveModule);
+    }
+
+    public void BeginSession(TrainingModule module)
+    {
+        ActiveModule = module;
+        ResetSessionCounters();
+        ResetAllMachines();
 
         conveyor?.InitializeRunning();
         crusher?.InitializeRunning();
@@ -106,12 +124,28 @@ public class PlantDirector : MonoBehaviour
         Phase = ScenarioPhase.RunningNormal;
     }
 
+    public void ReturnToSetup()
+    {
+        ResetSessionCounters();
+        ResetAllMachines();
+        Phase = ScenarioPhase.PreShift;
+    }
+
     public void TriggerFaultNow()
     {
-        if (Phase != ScenarioPhase.RunningNormal || conveyor == null) return;
+        TriggerActiveFault();
+    }
+
+    public void TriggerActiveFault()
+    {
+        if (Phase != ScenarioPhase.RunningNormal) return;
 
         faultStartTime = ShiftElapsedSeconds;
-        conveyor.TriggerJam("Ore Chute Blockage");
+        if (ActiveModule == TrainingModule.ConveyorJam)
+            conveyor?.TriggerJam("Ore Chute Blockage");
+        else
+            crusher?.TriggerOverheat();
+
         Phase = ScenarioPhase.FaultActive;
     }
 
@@ -121,8 +155,33 @@ public class PlantDirector : MonoBehaviour
             firstInspectAfterFaultTime = ShiftElapsedSeconds;
     }
 
+    private void ResetSessionCounters()
+    {
+        ShiftElapsedSeconds = 0f;
+        faultStartTime = -1f;
+        firstInspectAfterFaultTime = -1f;
+        faultResolved = false;
+        keptConveyorRunning = true;
+        interlockViolations = 0;
+        unsafeAttempts = 0;
+    }
+
+    private void ResetAllMachines()
+    {
+        feeder?.ResetToStopped();
+        crusher?.ResetToStopped();
+        conveyor?.ResetToStopped();
+    }
+
     private void HandleInterlockBlocked(EquipmentNode node, string reason)
     {
+        if (ActiveModule == TrainingModule.CrusherOverheat &&
+            node == crusher && crusher != null && crusher.IsOverheated &&
+            reason.StartsWith("RESET BLOCKED:"))
+        {
+            return;
+        }
+
         interlockViolations++;
     }
 
@@ -131,15 +190,27 @@ public class PlantDirector : MonoBehaviour
         unsafeAttempts++;
     }
 
+    private void HandlePrematureResetAttempt(CrusherNode node, string reason)
+    {
+        unsafeAttempts++;
+    }
+
     private void HandleJamCleared(ConveyorNode node)
     {
-        jamWasCleared = true;
+        if (ActiveModule == TrainingModule.ConveyorJam)
+            faultResolved = true;
+    }
+
+    private void HandleCrusherFaultReset(EquipmentNode node)
+    {
+        if (ActiveModule == TrainingModule.CrusherOverheat && Phase == ScenarioPhase.FaultActive)
+            faultResolved = true;
     }
 
     private void HandleChuteOverflow(CrusherNode node)
     {
         if (Phase != ScenarioPhase.FaultActive) return;
-        CompleteScenario(false, "Shift Failed: Crusher Overflow");
+        CompleteScenario(false, "Session Failed: Crusher Overflow");
     }
 
     private void CompleteScenario(bool passed, string headline)
@@ -152,11 +223,13 @@ public class PlantDirector : MonoBehaviour
 
         ScenarioScorecard card = new ScenarioScorecard
         {
+            Module = ActiveModule,
             Passed = passed,
             Headline = headline,
             DetectionSeconds = detection,
             IsolatedUpstreamInTime = crusher == null || !crusher.HasOverflowed,
-            SafeClearance = unsafeAttempts == 0 && jamWasCleared,
+            SafeClearance = unsafeAttempts == 0 && faultResolved,
+            KeptConveyorRunning = keptConveyorRunning,
             ProperRestartSequence = passed && interlockViolations == 0,
             InterlockViolations = interlockViolations,
             UnsafeAttempts = unsafeAttempts

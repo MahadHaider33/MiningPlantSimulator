@@ -3,6 +3,8 @@ using UnityEngine;
 
 public class CrusherNode : EquipmentNode
 {
+    public const float SafeResetTempC = 65f;
+
     [Header("Process Connections")]
     [SerializeField] private FeederNode upstreamFeeder;
     [SerializeField] private ConveyorNode downstreamConveyor;
@@ -18,8 +20,10 @@ public class CrusherNode : EquipmentNode
     public float ChuteLevelPct { get; private set; } = 25f;
     public float VibrationMmS { get; private set; } = 2.1f;
     public bool HasOverflowed { get; private set; }
+    public bool IsOverheated { get; private set; }
 
     public event Action<CrusherNode> OnChuteOverflow;
+    public event Action<CrusherNode, string> OnPrematureResetAttempt;
 
     public void Connect(FeederNode feeder, ConveyorNode conveyor)
     {
@@ -36,12 +40,32 @@ public class CrusherNode : EquipmentNode
 
     public override void InitializeRunning()
     {
+        IsOverheated = false;
         HasOverflowed = false;
         ChuteLevelPct = baselineChutePct;
         MotorAmps = nominalAmps;
         MotorTempC = nominalTempC;
         VibrationMmS = 2.1f;
         base.InitializeRunning();
+    }
+
+    public override void ResetToStopped()
+    {
+        IsOverheated = false;
+        HasOverflowed = false;
+        ChuteLevelPct = baselineChutePct;
+        VibrationMmS = 0.1f;
+        base.ResetToStopped();
+        MotorTempC = 28f;
+    }
+
+    public void TriggerOverheat()
+    {
+        if (IsOverheated) return;
+        IsOverheated = true;
+        MotorTempC = 98f;
+        MotorAmps = 0f;
+        TripFault("Motor Overheat");
     }
 
     protected override bool CanStart(out string reason)
@@ -54,10 +78,55 @@ public class CrusherNode : EquipmentNode
         return base.CanStart(out reason);
     }
 
+    protected override bool CanResetFault(out string reason)
+    {
+        if (IsOverheated)
+        {
+            if (upstreamFeeder != null && upstreamFeeder.IsActive)
+            {
+                reason = "Stop Feeder before resetting Crusher.";
+                OnPrematureResetAttempt?.Invoke(this, reason);
+                return false;
+            }
+
+            if (MotorTempC > SafeResetTempC)
+            {
+                reason = "Crusher still too hot (wait until below 65 C).";
+                OnPrematureResetAttempt?.Invoke(this, reason);
+                return false;
+            }
+        }
+
+        return base.CanResetFault(out reason);
+    }
+
+    protected override void OnFaultCleared()
+    {
+        IsOverheated = false;
+    }
+
     protected override void UpdateSimulation(float dt)
     {
+        bool feederActive = upstreamFeeder != null && upstreamFeeder.IsActive;
         bool feederFeeding = upstreamFeeder != null && upstreamFeeder.CurrentFeedRateTph > 1f;
         bool conveyorTaking = downstreamConveyor != null && downstreamConveyor.State == EquipmentState.Running;
+
+        if (IsOverheated)
+        {
+            if (conveyorTaking && !feederActive)
+                ChuteLevelPct = Mathf.Max(0f, ChuteLevelPct - drainRatePctPerSec * dt);
+
+            if (feederActive)
+                MotorTempC = Mathf.Max(95f, Mathf.MoveTowards(MotorTempC, 98f, dt * 2f));
+            else if (conveyorTaking)
+                MotorTempC = Mathf.MoveTowards(MotorTempC, 28f, dt * 7.5f);
+            else
+                MotorTempC = Mathf.MoveTowards(MotorTempC, 28f, dt * 1.2f);
+
+            MotorAmps = Mathf.MoveTowards(MotorAmps, 0f, dt * 35f);
+            VibrationMmS = Mathf.MoveTowards(VibrationMmS, 0.1f, dt * 4f);
+            return;
+        }
 
         if (feederFeeding && !conveyorTaking)
             ChuteLevelPct = Mathf.Min(100f, ChuteLevelPct + fillRatePctPerSec * dt);

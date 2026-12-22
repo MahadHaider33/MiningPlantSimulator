@@ -32,6 +32,12 @@ public class FeederNode : EquipmentNode
         base.InitializeRunning();
     }
 
+    public override void ResetToStopped()
+    {
+        CurrentFeedRateTph = 0f;
+        base.ResetToStopped();
+    }
+
     protected override bool CanStart(out string reason)
     {
         if (downstreamCrusher == null || downstreamCrusher.State != EquipmentState.Running)

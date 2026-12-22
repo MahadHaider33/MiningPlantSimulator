@@ -125,6 +125,22 @@ public abstract class EquipmentNode : MonoBehaviour
         SetState(EquipmentState.Running);
     }
 
+    public virtual void ResetToStopped()
+    {
+        IsFaultLatched = false;
+        FaultReason = string.Empty;
+        startupTimer = 0f;
+        MotorAmps = 0f;
+        MotorTempC = 24f;
+        if (machineAudio != null)
+        {
+            machineAudio.volume = 0f;
+            machineAudio.Stop();
+        }
+        SetState(EquipmentState.Stopped);
+        ApplyBeaconVisuals();
+    }
+
     public virtual bool RequestStart(out string feedback)
     {
         if (State == EquipmentState.Running || State == EquipmentState.Starting)
@@ -190,11 +206,14 @@ public abstract class EquipmentNode : MonoBehaviour
 
         IsFaultLatched = false;
         FaultReason = string.Empty;
+        OnFaultCleared();
         SetState(EquipmentState.Stopped);
         OnFaultReset?.Invoke(this);
         feedback = $"{equipmentName} fault reset. Ready to start.";
         return true;
     }
+
+    protected virtual void OnFaultCleared() { }
 
     protected virtual bool CanStart(out string reason)
     {

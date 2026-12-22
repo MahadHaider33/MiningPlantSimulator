@@ -32,6 +32,7 @@ public class EquipmentParticleFX : MonoBehaviour
     private ParticleSystem dustPs;
     private ParticleSystem jamSmokePs;
     private ParticleSystem jamSparksPs;
+    private ParticleSystem overheatSmokePs;
     private CrusherNode crusherNode;
     private ConveyorNode conveyorNode;
 
@@ -73,6 +74,11 @@ public class EquipmentParticleFX : MonoBehaviour
             bool jammed = conveyorNode != null && conveyorNode.IsJammed;
             SetRate(jamSmokePs, jammed ? 32f : 0f);
             SetRate(jamSparksPs, jammed ? 34f : 0f);
+        }
+        else if (profile == ParticleProfile.CrusherOreDust)
+        {
+            bool overheated = crusherNode != null && crusherNode.IsOverheated;
+            SetRate(overheatSmokePs, overheated ? 28f : 0f);
         }
     }
 
@@ -131,7 +137,26 @@ public class EquipmentParticleFX : MonoBehaviour
             1.65f,
             0.28f);
 
-        if (profile == ParticleProfile.ConveyorDustAndJamSmoke)
+        if (profile == ParticleProfile.CrusherOreDust)
+        {
+            overheatSmokePs = CreateCloudEmitter(
+                root.transform,
+                "OverheatSmoke",
+                dustLocalOffset,
+                smokeMaterial != null ? smokeMaterial : sharedSmokeMat,
+                140,
+                new Vector2(2.0f, 3.4f),
+                new Vector2(0.55f, 1.30f),
+                new Vector2(0.55f, 1.20f),
+                new Color(0.52f, 0.50f, 0.49f, 0.58f),
+                new Color(0.68f, 0.66f, 0.65f, 0.42f),
+                -0.14f,
+                24f,
+                0.45f,
+                2.25f,
+                0.40f);
+        }
+        else if (profile == ParticleProfile.ConveyorDustAndJamSmoke)
         {
             jamSmokePs = CreateCloudEmitter(
                 root.transform,
